@@ -1,4 +1,4 @@
-"""Guest access for a public demo: off by default, never an administrator, no password involved. Synthetic users only."""
+"""Guest access for a public demo: off by default, never an administrator, no password involved."""
 
 from __future__ import annotations
 

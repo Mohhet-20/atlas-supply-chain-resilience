@@ -1,4 +1,4 @@
-# Not yet run on GitHub. Every command in it has been run locally; the PostgreSQL job ran against a local PostgreSQL 16.
+# Backend (SQLite and PostgreSQL), frontend, API smoke test, browser end-to-end tests and container builds.
 name: ci
 on:
   pull_request:

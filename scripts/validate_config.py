@@ -55,7 +55,7 @@ def check(env: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
             warnings.append("ATLAS_INTEGRATIONS_MASTER_KEY is unset: webhook creation will fail closed (503)")
         if cfg.api_tokens is None:
             warnings.append(
-                "ATLAS_API_TOKENS is unset: access needs user accounts (create the first admin with app.auth.cli)"
+                "note: ATLAS_API_TOKENS is unset: access is through user accounts (create the first admin with app.auth.cli)"
             )
         if not cfg.write_api_allowed:
             warnings.append("note: write endpoints are disabled (ATLAS_WRITE_API_ENABLED unset in production)")

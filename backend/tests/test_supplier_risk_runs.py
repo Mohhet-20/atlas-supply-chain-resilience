@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -147,6 +149,9 @@ def test_a_dead_runs_lock_is_released_and_reported(client):
     s = client.app.state.session_factory()
     try:
         old, _ = runs.create_run(s, RiskRunScope.NETWORK, None, "t")
+        # Backdate the lock holder rather than relying on clock resolution: on a coarse clock (Windows) two
+        # consecutive timestamps can be equal, and "older than now - 0s" would then be false.
+        old.queued_at = old.queued_at - timedelta(seconds=5)
         s.commit()
         limits = runs.Limits(stale_lock_seconds=0)
         new, created = runs.create_run(s, RiskRunScope.NETWORK, None, "t", limits=limits)
