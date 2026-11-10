@@ -17,8 +17,10 @@ test.describe("authentication", () => {
   });
 
   test("data pages refuse to load without a session", async ({ page }) => {
+    // A visitor without a session is sent to the sign-in page; no data is shown.
     await page.goto("/suppliers");
-    await expect(page.getByRole("alert").first()).toContainText(/token|sign in|session/i);
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
     await expect(page.getByText("DEMO Meridian Metals")).toHaveCount(0);
   });
 
