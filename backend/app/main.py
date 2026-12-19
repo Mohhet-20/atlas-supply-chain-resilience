@@ -14,6 +14,7 @@ from app.api.v1.admin import router as admin_router
 from app.api.v1.alerting import router as alerting_router
 from app.api.v1.alerting import run_tick_loop
 from app.api.v1.analytics import router as analytics_router
+from app.api.v1.anomalies import router as anomalies_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.catalog import router as catalog_router
 from app.api.v1.decision import router as decision_router
@@ -132,6 +133,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         inventory_router,
         forecast_router,
         leadtime_router,
+        anomalies_router,
         modelops_router,
         routing_router,
         sourcing_router,

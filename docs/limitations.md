@@ -13,6 +13,10 @@ What ATLAS does not do, has not validated, or only simulates.
 - **Lead time / late delivery** uses median and ridge regression, base-rate and logistic models in pure Python.
   SHAP, LIME and causal explanations are not supported.
 - **Cascading impact** is structural reachability through recorded relationships, not a predicted loss.
+- **Network vulnerability** is structural: a single point of failure means no *recorded* alternative path; capacity,
+  volumes and supply shares are not considered, and its scores are rankings, not probabilities.
+- **Anomaly detection** flags values unusual against the series' own recent history. It has no seasonality adjustment,
+  flags are not persisted or alerted on, and an anomaly is not a disruption.
 - **Scenarios** are deterministic what-if simulations of user-defined events; they are never shown as real events.
 - **Optimisation** is exact only within stated bounds (small instances, enumerated candidates); otherwise the
   result is labelled (`BOUND_EXCEEDED`, heuristic or infeasible) rather than presented as optimal.
@@ -37,7 +41,8 @@ What ATLAS does not do, has not validated, or only simulates.
 
 ## Verification
 
-- **Never run:** Docker images, Compose, the CI workflow, any hosted deployment.
+- **Never run:** the main backend and frontend Docker images, Compose and the CI workflow. The demo image
+  (`deploy/demo/Dockerfile`) runs the hosted demo on Render's free tier; that is the only deployment.
 - **Load testing:** one machine with client and server together; no soak test or multi-host test.
 - **Security:** no independent assessment, penetration test or certification.
 - **Accessibility:** automated axe-core scans find no WCAG 2.1 A/AA violations on any page. Automated rules catch

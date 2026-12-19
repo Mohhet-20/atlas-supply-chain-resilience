@@ -37,5 +37,5 @@ a URL. Public routes: `/health`, `/readiness`, `/auth/login`, password-reset req
 
 `/registry` and `/suppliers` `/facilities` `/products` (master data) · `/ingestion` (CSV/JSON import) · `/graph`
 and `/network` · `/quality` · `/risk` · `/scenarios` · `/impact` · `/inventory` · `/forecast` · `/leadtime` ·
-`/modelops` · `/routing` · `/sourcing` · `/replenishment` · `/resilience` · `/decision` · `/analytics` ·
+`/modelops` · `/anomalies` · `/routing` · `/sourcing` · `/replenishment` · `/resilience` · `/decision` · `/analytics` ·
 `/alerting` · `/auth` `/admin` · `/integrations` `/webhooks` `/exports`.

@@ -21,12 +21,14 @@ and is labelled as observed, assessed, predicted or simulated.
 |---|---|
 | Registry & ingestion | CSV/JSON import with mapping profiles, 20 validation rules and lineage; duplicate detection and safe merges |
 | Network graph | Typed supplier → facility → product relationships, bounded traversal, path search, integrity checks |
+| Network vulnerability | Single points of failure (dominator tree), alternative origins, chokepoint betweenness and explained criticality scores |
 | Supplier risk | Rule-based score (`rm-1`) with evidence coverage and reliability: an indicator, not a probability |
 | Disruption scenarios | Deterministic what-if simulation of outages, delays and capacity loss |
 | Cascading impact | Which entities a disruption reaches through several tiers, bottlenecks and alternates |
 | Inventory & stockout | Inventory position, days of cover, projected stockouts (missing data is never treated as zero) |
 | Demand forecasting | Naive, seasonal, Holt-Winters, ARIMA-like and Croston models, chosen by rolling-origin validation |
 | Lead time & delivery risk | Ridge lead-time model and logistic late-delivery risk with leakage-safe evaluation |
+| Anomalies | Unusual lead times and demand periods, scored causally against each series' own history (robust z-score) |
 | Model governance | Model registry, metrics, leakage checks, coefficients and permutation importance |
 | Optimisation | Routing, exact supplier allocation, (s,Q)/(s,S) inventory policies, multi-objective resilience trade-offs |
 | Decisions | Decision cases comparing finished runs, with a review trail |

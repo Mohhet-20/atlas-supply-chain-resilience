@@ -32,7 +32,7 @@ export function trackErrors(page: Page): string[] {
 export const ROUTES: [string, RegExp][] = [
   ["/", /Overview/], ["/analytics", /Enterprise dashboard/], ["/alerting", /Alert & incident/],
   ["/suppliers", /Suppliers/], ["/facilities", /Facilities/], ["/products", /Products/], ["/network", /Network overview/],
-  ["/network/explorer", /Network explorer/], ["/registry", /Registry/], ["/quality", /Data quality/], ["/data", /Data operations/],
+  ["/network/explorer", /Network explorer/], ["/network/vulnerability", /Network vulnerability/], ["/anomalies", /Anomalies/], ["/registry", /Registry/], ["/quality", /Data quality/], ["/data", /Data operations/],
   ["/risk", /Supplier risk/], ["/scenarios", /Scenario Studio/], ["/impact", /Cascading Impact/], ["/inventory", /Inventory & Stockout/],
   ["/forecast", /Demand Forecasting/], ["/leadtime", /Delivery Intelligence/], ["/models", /Model Evaluation/],
   ["/transport", /Transportation/], ["/sourcing", /Sourcing/], ["/replenishment", /Inventory Intelligence/],

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from app.api.v1.deps import DbSession
 from app.core.auth import Actor, Role, require
 from app.core.errors import DomainValidationError, NotFoundError, WriteDisabledError
-from app.graph import integrity, service, stats
+from app.graph import integrity, service, stats, vulnerability, vulnreport
 from app.graph.rules import LIMITS, NOT_MODELLED, RULES, EdgeKind, GraphRelType
 from app.graph.store import EdgeFilter, NodeKey, fetch_incident, get_rec, list_edges, load_nodes, parse_ref
 from app.graph.traversal import Expansion, expand, find_paths
@@ -133,6 +133,38 @@ def config(_a: Viewer) -> dict[str, Any]:
 def summary(db: DbSession, _a: Viewer, as_of: AsOf = None) -> dict[str, Any]:
     with db.begin():
         return stats.summary(db, _day(as_of))
+
+
+Weight = Annotated[float, Query(ge=0, le=10)]
+
+
+@router.get(
+    "/vulnerability",
+    responses=ERR,
+    summary="Structural vulnerability: single points of failure, alternative origins and criticality scores",
+)
+def vulnerability_report(
+    db: DbSession,
+    _a: Viewer,
+    as_of: AsOf = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    w_supplier_sole: Weight = 0.5,
+    w_supplier_alternatives: Weight = 0.3,
+    w_supplier_reach: Weight = 0.2,
+    w_facility_sole: Weight = 0.5,
+    w_facility_betweenness: Weight = 0.25,
+    w_facility_reach: Weight = 0.25,
+) -> dict[str, Any]:
+    weights = vulnerability.Weights(
+        w_supplier_sole, w_supplier_alternatives, w_supplier_reach,
+        w_facility_sole, w_facility_betweenness, w_facility_reach,
+    )  # fmt: skip
+    try:
+        weights.normalised()
+    except ValueError as exc:
+        raise DomainValidationError(str(exc)) from exc
+    with db.begin():
+        return vulnreport.report(db, _day(as_of), weights, limit)
 
 
 # ---------------------------------------------------------------------------------------------- relationships

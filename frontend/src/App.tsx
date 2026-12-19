@@ -133,6 +133,8 @@ const FacilitiesPage = lazy(() => import("./pages/FacilitiesPage").then((m) => (
 const FacilityDetailPage = lazy(() => import("./pages/FacilityDetailPage").then((m) => ({ default: m.FacilityDetailPage })));
 const NetworkPage = lazy(() => import("./pages/NetworkPage").then((m) => ({ default: m.NetworkPage })));
 const NetworkExplorerPage = lazy(() => import("./pages/network/NetworkExplorerPage").then((m) => ({ default: m.NetworkExplorerPage })));
+const VulnerabilityPage = lazy(() => import("./pages/network/VulnerabilityPage").then((m) => ({ default: m.VulnerabilityPage })));
+const AnomaliesPage = lazy(() => import("./pages/AnomaliesPage").then((m) => ({ default: m.AnomaliesPage })));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage").then((m) => ({ default: m.NotFoundPage })));
 const SupplierDetailPage = lazy(() => import("./pages/SupplierDetailPage").then((m) => ({ default: m.SupplierDetailPage })));
 const SuppliersPage = lazy(() => import("./pages/SuppliersPage").then((m) => ({ default: m.SuppliersPage })));
@@ -148,6 +150,8 @@ export function App() {
         <Route path="facilities/:facilityId" element={<FacilityDetailPage />} />
         <Route path="network" element={<NetworkPage />} />
         <Route path="network/explorer" element={<NetworkExplorerPage />} />
+        <Route path="network/vulnerability" element={<VulnerabilityPage />} />
+        <Route path="anomalies" element={<AnomaliesPage />} />
         <Route path="products" element={<ProductsPage />} />
         <Route path="products/:productId" element={<ProductDetailPage />} />
         <Route path="data" element={<DataOperationsPage />} />

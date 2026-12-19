@@ -17,6 +17,8 @@ the software, not predictive performance.
 | Resilience optimisation | **Multi-objective candidate evaluation** | Six objectives, constraint filtering, Pareto set, sensitivity | Engine and API tests | Candidate set is enumerated/bounded, not a continuous solver |
 | Disruption simulation | **Simulation** (deterministic) | Rule-driven propagation over graph with documented assumptions | Engine tests | Results are scenario outcomes, not forecasts |
 | Cascading impact | **Structural analysis** | Tiered exposure, criticality, alternatives | Engine tests | Potential exposure, not predicted loss |
+| Network vulnerability `vul-1` | **Graph algorithms + transparent weighted score** | Dominator tree (single points of failure), alternative origins, reach, Brandes betweenness | Dominators and betweenness checked against brute force on random graphs | Structural only: no capacity, volume or shares; scores are rankings, not probabilities |
+| Anomaly detection `anom-1` | **Robust statistics** | Causal modified z-score (median/MAD) per series; intermittent series scored on non-zero sizes | Hand-computed values, causality test, false-positive rate on normal noise | No seasonality adjustment; an anomaly is not a disruption |
 | Thresholds | **Human-configured** | Alert rules, stockout thresholds, service targets | Config validation tests | Defaults are examples, not industry benchmarks |
 
 Not present: deep learning, gradient boosting, clustering, NLP, computer vision, SHAP/LIME, any
