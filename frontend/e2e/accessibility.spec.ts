@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { ROUTES, signIn } from "./helpers";
+import { openSimulatedFinding, ROUTES, signIn } from "./helpers";
 
 // Automated WCAG 2.1 A/AA checks (axe-core) on every page and the sign-in form, against the real API and demo data.
 // Automated rules find roughly a third to a half of accessibility problems; this is not a substitute for a manual audit.
@@ -28,3 +28,10 @@ for (const [path, heading] of ROUTES) {
     expect(summary(results.violations)).toEqual([]);
   });
 }
+
+test("a stockout finding with its probabilistic simulation has no WCAG 2.1 AA violations", async ({ page }) => {
+  await signIn(page);
+  await openSimulatedFinding(page);
+  const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+  expect(summary(results.violations)).toEqual([]);
+});

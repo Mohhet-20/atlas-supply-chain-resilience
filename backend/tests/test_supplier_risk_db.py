@@ -43,7 +43,7 @@ def test_upgrade_from_0005_keeps_existing_data_and_adds_empty_risk_tables(tmp_pa
                 c.execute(text(f"SELECT COUNT(*) FROM {t}")).scalar() == 0  # noqa: S608 - constant table names
             )  # nothing is invented for existing suppliers
         version = c.execute(text("SELECT version_num FROM alembic_version")).scalar()
-    assert version == "0023"
+    assert version == "0024"
     assert "uq_risk_assessments_current_supplier" in {i["name"] for i in insp.get_indexes("risk_assessments")}
     trig = {r[0] for r in eng.connect().execute(text("SELECT name FROM sqlite_master WHERE type='trigger'"))}
     assert {"trg_risk_reviews_no_update", "trg_risk_reviews_no_delete"} <= trig

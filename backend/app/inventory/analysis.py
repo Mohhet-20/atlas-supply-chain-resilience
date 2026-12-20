@@ -17,10 +17,12 @@ from sqlalchemy.orm import Session
 
 from app.inventory import calc
 from app.inventory import config as cfg
+from app.inventory import montecarlo as mc
 from app.models.facility import Facility
 from app.models.impact import ImpactAnalysis, ImpactFinding
 from app.models.inventory import DemandObservation, InventoryPolicy, InventoryPosition, InventoryReplenishment
 from app.models.product import Product
+from app.scenarios.engine import RunCancelled
 
 Pair = tuple[int, int]
 
@@ -122,6 +124,63 @@ def window_demand(session: Session, conf: cfg.InventoryConfig, as_of_date: date)
     return out
 
 
+def history_demand(
+    session: Session, conf: cfg.InventoryConfig, as_of_date: date, days: int
+) -> dict[Pair, list[DemandObservation]]:
+    """Demand periods lying wholly inside ``[as_of - days, as_of)``: nothing that ends after the analysis date."""
+    q = select(DemandObservation).where(
+        DemandObservation.period_start >= as_of_date - timedelta(days=days),
+        DemandObservation.period_end <= as_of_date,
+        *_pairs_filter(conf, DemandObservation),
+    )
+    out: dict[Pair, list[DemandObservation]] = defaultdict(list)
+    for d in session.scalars(q):
+        out[(d.product_id, d.facility_id)].append(d)
+    return out
+
+
+MAX_DELIVERIES_FOR_DELAYS = 5000
+SIM_HEARTBEAT_SECONDS = 1.0  # a simulated pair checks for cancellation at most this often (each check is a commit)
+
+
+def _throttled(checkpoint: Callable[[], None] | None) -> Callable[[], None] | None:
+    if checkpoint is None:
+        return None
+    last = [time.monotonic()]
+
+    def stop() -> None:
+        if time.monotonic() - last[0] >= SIM_HEARTBEAT_SECONDS:
+            last[0] = time.monotonic()
+            checkpoint()
+
+    return stop
+
+
+def delivery_delays(session: Session, as_of: datetime, history_days: int) -> dict[str, Any]:
+    """Completed deliveries known at ``as_of``: arrival minus the latest promise known then, in days, by supplier."""
+    from app.leadtime import analytics, resolve
+    from app.leadtime.config import LeadTimeConfig
+
+    dels = resolve.load_deliveries(session, as_of=as_of, limit=MAX_DELIVERIES_FOR_DELAYS)
+    truncated = len(dels) > MAX_DELIVERIES_FOR_DELAYS
+    dels = dels[:MAX_DELIVERIES_FOR_DELAYS]
+    part = analytics.partition(dels, LeadTimeConfig(commitment="LATEST"), as_of)
+    cut = as_of - timedelta(days=history_days)
+    by: dict[int, list[float]] = defaultdict(list)
+    keys = []
+    for o in part["complete"]:
+        if (
+            o.deviation_hours is None
+            or o.ref_at is None
+            or o.d.supplier_id is None
+            or not (cut <= _utc(o.ref_at) <= as_of)
+        ):
+            continue
+        by[o.d.supplier_id].append(o.deviation_hours / 24.0)
+        keys.append(o.d.key)
+    return {"by_supplier": dict(by), "keys": sorted(keys), "truncated": truncated}
+
+
 def current_receipts(
     session: Session, conf: cfg.InventoryConfig, as_of: datetime
 ) -> dict[Pair, list[InventoryReplenishment]]:
@@ -163,6 +222,16 @@ def run_analysis(
         from app.leadtime import integration as ltint
 
         ltx = ltint.load_context(session, conf.delivery_assessment_ids)
+    sc = conf.simulation
+    sim_stop = _throttled(checkpoint) if sc is not None else None
+    hdem: dict[Pair, list[DemandObservation]] = {}
+    dly = None
+    if sc is not None:
+        hdem = history_demand(session, conf, as_of_date, sc.history_days)
+        if sc.delivery_uncertainty:
+            dly = delivery_delays(session, as_of, sc.delivery_history_days)
+            if dly["truncated"]:
+                res.warnings.append({"code": "DELIVERY_HISTORY_TRUNCATED", "text": f"More than {MAX_DELIVERIES_FOR_DELAYS} deliveries are on record; delivery delays were drawn from the first {MAX_DELIVERIES_FOR_DELAYS} by reference."})  # fmt: skip
     pairs = sorted(set(pos) | set(pols) | set(dem) | set(rec))
     if len(pairs) > lim.max_pairs:
         res.truncation_reasons.append("max_pairs")
@@ -182,6 +251,7 @@ def run_analysis(
         "policies": sorted((p.id, p.version) for p in pols.values()), "config": cfg.config_hash(conf), "algorithm": cfg.ALGORITHM_VERSION,
         "as_of": as_of.isoformat(), "impact": [ia.id, ia.graph_hash, ia.config_hash] if ia else None,
         **({"forecast": [fc["run"].id, fc["run"].data_snapshot_hash, fc["run"].config_hash]} if fc else {}),
+        **({"simulation": {"method": mc.METHOD_VERSION, "demand": sorted(d.id for k, v in hdem.items() if k in set(pairs) for d in v), "deliveries": dly["keys"] if dly else None}} if sc else {}),
     }  # fmt: skip
     res.input_hash = input_hash(hash_parts)
     res.inputs = {
@@ -189,6 +259,7 @@ def run_analysis(
         "policies": len(hash_parts["policies"]), "impact_analysis_id": ia.id if ia else None, "impact_graph_hash": ia.graph_hash if ia else None,
         "position_ids_sample": hash_parts["positions"][:20], "as_of": as_of.isoformat(),
         "forecast_run_id": fc["run"].id if fc else None,
+        **({"simulation_demand_observations": len(hash_parts["simulation"]["demand"]), "simulation_deliveries": len(dly["keys"]) if dly else None} if sc else {}),
     }  # fmt: skip
     gaps: Counter[str] = Counter()
     for n, key in enumerate(pairs):
@@ -222,8 +293,11 @@ def run_analysis(
                     gaps,
                     fc,
                     ltx,
+                    (hdem.get(key, []), dly, sim_stop) if sc is not None else None,
                 )
             )
+        except RunCancelled:
+            raise  # a cancellation seen inside a pair (the simulation checks for it) stops the run, it is not a pair failure
         except Exception as exc:  # one bad pair must not sink the analysis; recorded, never hidden
             res.failures.append({"product_id": key[0], "facility_id": key[1], "error": type(exc).__name__})
     if ia is not None:
@@ -246,7 +320,23 @@ def fint_obs_label() -> str:
 
 
 def _pair(
-    key, p, pol, dem_rows, rec_rows, prod, fac, conf, as_of, as_of_date, impact, ia, scenario, gaps, fc=None, ltx=None
+    key,
+    p,
+    pol,
+    dem_rows,
+    rec_rows,
+    prod,
+    fac,
+    conf,
+    as_of,
+    as_of_date,
+    impact,
+    ia,
+    scenario,
+    gaps,
+    fc=None,
+    ltx=None,
+    simx=None,
 ) -> dict[str, Any]:  # noqa: ANN001, C901
     pid, fid = key
     unit = (p.unit if p else None) or (prod.unit_of_measure if prod else None)
@@ -452,6 +542,9 @@ def _pair(
     else:
         conf_label = "MEDIUM"
     explanation = _explain(cl, qty, dm, doi, pe, proj, change, unit)
+    sim = None
+    if simx is not None:
+        sim = _simulation(conf.simulation, simx, use, proj, dm, policy, est, unit, as_of_date, fser is not None)
     return {
         "product_id": pid, "facility_id": fid, "product_code": prod.product_code if prod else str(pid), "product_name": prod.name if prod else "?",
         "facility_code": fac.facility_code if fac else str(fid), "facility_name": fac.name if fac else "?", "unit": unit, "status": cl["status"],
@@ -459,6 +552,71 @@ def _pair(
         "policy": {**pe, "policy_id": pol.id if pol else None, "version": pol.version if pol else None, "estimated_safety_stock": est}, "projection": proj, "scenario": scen,
         "change": change, "confidence": conf_label, "confidence_basis": reasons or ["all five inputs present"], "coverage": round(coverage, 4),
         "coverage_detail": needs, "data_quality": dq, "assumptions": list(dict.fromkeys(assumptions)), "evidence": evidence, "explanation": explanation,
+        "simulation": sim,
+    }  # fmt: skip
+
+
+def _simulation(sc, simx, use, proj, dm, policy, est, unit, as_of_date, forecast_driven) -> dict[str, Any]:  # noqa: ANN001
+    """Probabilistic companion of the deterministic projection: same opening stock, same counted receipts, same
+    thresholds; demand and receipt timing resampled from history. The deterministic result is never changed."""
+    hist_rows, dly, stop = simx
+    out: dict[str, Any] = {"method": mc.METHOD_VERSION, "label": mc.LABEL, "settings": sc.model_dump(mode="json"), "calibration_note": mc.CALIBRATION_NOTE}  # fmt: skip
+    if proj is None:
+        return {**out, "status": "NOT_RUN", "reason": "There is no deterministic projection for this pair (see its data-quality issues), so there is nothing to start the simulation from."}  # fmt: skip
+    horizon = int(proj["horizon_days"])
+    obs = [calc.DemandObs(d.id, d.period_start, d.period_end, d.quantity, d.unit, d.kind.value) for d in hist_rows]
+    kind = dm.get("basis") or next((k for k in cfg.DEMAND_PRIORITY if any(o.kind == k for o in obs)), None)
+    h = mc.daily_history(obs, kind=kind, unit=unit, start=as_of_date - timedelta(days=sc.history_days), end=as_of_date)
+    hist_info = {"kind": kind, "start": h["start"], "end": h["end"], "covered_days": h["covered_days"], "periods": h["periods"], "max_period_days": h["max_period_days"],
+                 "mean_daily": calc.r6(h["mean"]), "zero_share": calc.r6(h["zero_share"]), "deterministic_rate_per_day": proj.get("rate_per_day"),
+                 "observation_ids": h["observation_ids"][:200], "excluded": h["excluded"]}  # fmt: skip
+    if sc.demand_uncertainty and (h["status"] != "ok" or h["covered_days"] < sc.min_history_days):
+        why = "Demand periods overlap, so daily demand cannot be rebuilt." if h["status"] == "conflicting_observations" else f"Needs {sc.min_history_days} covered days of {kind or 'demand'} history in the {sc.history_days} days before the analysis date; has {h['covered_days']}."  # fmt: skip
+        return {**out, "status": "INSUFFICIENT_HISTORY", "reason": why, "history": hist_info}
+    base_demand = proj.get("demand_series") or [proj["rate_per_day"]] * horizon
+    pools = (
+        [mc.delay_pool(r.get("supplier_id"), dly["by_supplier"], min_n=sc.min_delivery_observations) for r in use]
+        if dly is not None
+        else []
+    )
+    ss = (proj.get("thresholds") or {}).get("safety_stock")
+    settings = mc.SimSettings(iterations=sc.iterations, seed=sc.seed, block_days=sc.block_days, demand_uncertainty=sc.demand_uncertainty, delivery_uncertainty=sc.delivery_uncertainty and dly is not None,
+                              windows=tuple(sc.probability_windows), percentiles=tuple(sc.percentiles), min_stockout_events=sc.min_stockout_events)  # fmt: skip
+    res = mc.simulate(opening=proj["opening"], horizon=horizon, hist=h["values"], base_demand=base_demand, receipts=use, pools=pools, safety_stock=ss, settings=settings, as_of_date=as_of_date, stop=stop)  # fmt: skip
+    det = proj.get("stockout_within_day")
+    by_det = (
+        None
+        if det is None
+        else calc.r6(sum(x["count"] for x in res["stockout_day_histogram"] if x["day"] <= det) / sc.iterations)
+    )
+    assumptions = [
+        f"Demand is resampled in blocks of {min(sc.block_days, max(1, h['covered_days']))} consecutive recorded days from {h['covered_days']} covered day(s) of {kind} history ({h['start']} to {h['end']}, exclusive); days without a record are left out, not read as zero."
+        if res["varied"]["demand"]
+        else "Demand follows the deterministic projection's demand.",
+        "Recorded periods longer than a day are spread evenly over their days, so variation inside a period is not represented."
+        if h["max_period_days"] > 1
+        else None,
+        "Adjustment observations are not resampled; the deterministic rate nets them in, so the two demand levels can differ."
+        if any(o.kind == "ADJUSTMENT" for o in obs)
+        else None,
+        "Each counted receipt is shifted by a delay drawn from completed deliveries of its supplier (arrival minus the latest promise known at the time); too few for the supplier uses all suppliers, too few overall leaves the receipt on its expected date. A receipt never arrives before day 1; one pushed past the horizon is not counted."
+        if res["varied"]["delivery"]
+        else "Receipts arrive in full on their expected dates.",
+        "Receipts that the deterministic projection excludes (overdue, beyond the horizon, ineligible status) are excluded here too, even if an early arrival could bring one inside the horizon.",
+        "The deterministic projection is driven by a forecast run; the simulation resamples recorded demand history instead, so the two describe different demand assumptions."
+        if forecast_driven and res["varied"]["demand"]
+        else None,
+    ]
+    recs = mc.recommend(res, receipts=use, pools=pools, lead_time_days=policy.lead_time_days if policy else None, safety_stock=ss, estimated_safety_stock=(est or {}).get("value") if isinstance(est, dict) else None,
+                        alert_probability=sc.alert_probability, unit=unit)  # fmt: skip
+    return {
+        **out, "status": "OK", "horizon_days": horizon, "opening": proj["opening"], "as_of_date": as_of_date.isoformat(), "history": hist_info,
+        "delivery": {"receipts": [{"reference": r.get("reference"), "supplier_id": r.get("supplier_id"), "expected_day": r["day"], "quantity": r["quantity"], "delay_source": p.source,
+                                   "delay_observations": len(p.delays), "own_supplier_observations": p.n} for r, p in zip(use, pools, strict=False)] if pools else [],
+                     "varied": res["varied"]["delivery"]},
+        **res, "deterministic": {"stockout_within_day": det, "simulated_probability_by_that_day": by_det},
+        "recommendations": recs, "explanation": mc.explain(res, horizon=horizon, det_day=det, iterations=sc.iterations),
+        "assumptions": [a for a in assumptions if a],
     }  # fmt: skip
 
 

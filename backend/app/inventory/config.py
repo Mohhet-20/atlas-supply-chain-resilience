@@ -30,6 +30,49 @@ CLASSIFICATION_NOTE = (
 )
 
 
+MAX_SIM_DAY_STEPS = 1_000_000  # iterations x horizon days per pair: keeps one pair well inside the analysis time budget
+
+
+class SimulationConfig(BaseModel):
+    """Optional probabilistic stockout simulation (``stk-mc-1``) added to each projected finding. Unknown fields are
+    rejected. Defaults are stated, not tuned."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    iterations: int = Field(default=1000, ge=100, le=5000)
+    seed: int = Field(default=1, ge=0, le=2**31 - 1)
+    history_days: int = Field(default=90, ge=28, le=730)  # demand history resampled (periods wholly before as-of)
+    min_history_days: int = Field(default=28, ge=14, le=365)  # covered days needed to simulate demand
+    block_days: int = Field(default=7, ge=1, le=28)
+    demand_uncertainty: bool = True
+    delivery_uncertainty: bool = True
+    delivery_history_days: int = Field(default=365, ge=30, le=1095)
+    min_delivery_observations: int = Field(default=8, ge=3, le=200)  # per supplier, then pooled, else no delay
+    probability_windows: list[int] = Field(default_factory=lambda: [7, 14, 30], min_length=1, max_length=6)
+    percentiles: list[float] = Field(default_factory=lambda: [0.1, 0.25, 0.5, 0.75, 0.9], min_length=1, max_length=9)
+    min_stockout_events: int = Field(
+        default=20, ge=5, le=1000
+    )  # simulated stockouts needed before any timing percentile
+    alert_probability: float = Field(default=0.2, gt=0, lt=1)  # recommendations trigger at or above this probability
+
+    @field_validator("probability_windows")
+    @classmethod
+    def _windows(cls, v: list[int]) -> list[int]:
+        if any(w < 1 or w > 365 for w in v):
+            raise ValueError("probability windows must be between 1 and 365 days")
+        return sorted(set(v))
+
+    @field_validator("percentiles")
+    @classmethod
+    def _pcts(cls, v: list[float]) -> list[float]:
+        if any(not 0 < q < 1 for q in v):
+            raise ValueError("percentiles must be strictly between 0 and 1")
+        out = sorted(set(v))
+        if 0.5 not in out:
+            out = sorted([*out, 0.5])  # the median is used in the explanation and the recommendations
+        return out
+
+
 class InventoryConfig(BaseModel):
     """Analyst-selectable settings. Every value is bounded; unknown fields are rejected (no organisation id, no code)."""
 
@@ -56,6 +99,7 @@ class InventoryConfig(BaseModel):
         default=None, max_length=200
     )  # use these assessments' estimated arrivals
     delivery_assessment_basis: Literal["POINT", "UPPER_BOUND"] = "POINT"
+    simulation: SimulationConfig | None = None  # probabilistic stockout simulation; off unless requested
     product_ids: list[int] | None = Field(default=None, max_length=200)
     facility_ids: list[int] | None = Field(default=None, max_length=200)
 
@@ -77,6 +121,10 @@ class InventoryConfig(BaseModel):
     def _one_delay_source(self) -> InventoryConfig:
         if self.receipt_delay_days is not None and self.delivery_assessment_ids:
             raise ValueError("Use either receipt_delay_days or delivery_assessment_ids, not both.")
+        if self.simulation is not None and self.simulation.iterations * self.horizon_days > MAX_SIM_DAY_STEPS:
+            raise ValueError(
+                f"simulation.iterations x horizon_days must not exceed {MAX_SIM_DAY_STEPS:,}; lower one of them."
+            )
         return self
 
     @property
@@ -85,5 +133,8 @@ class InventoryConfig(BaseModel):
 
 
 def config_hash(conf: InventoryConfig) -> str:
-    raw = json.dumps(conf.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    d = conf.model_dump(mode="json")
+    if d.get("simulation") is None:
+        d.pop("simulation", None)  # analyses without simulation keep the hash they had before the option existed
+    raw = json.dumps(d, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode()).hexdigest()

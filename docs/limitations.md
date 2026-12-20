@@ -17,6 +17,9 @@ What ATLAS does not do, has not validated, or only simulates.
   volumes and supply shares are not considered, and its scores are rankings, not probabilities.
 - **Anomaly detection** flags values unusual against the series' own recent history. It has no seasonality adjustment,
   flags are not persisted or alerted on, and an anomaly is not a disruption.
+- **Probabilistic stockout simulation** resamples each item's own demand history and its supplier's delivery delays.
+  Its probabilities are model estimates and have not been calibrated on real data. The backtest covers demand only,
+  and receipt delays are treated as independent of each other and of demand.
 - **Scenarios** are deterministic what-if simulations of user-defined events; they are never shown as real events.
 - **Optimisation** is exact only within stated bounds (small instances, enumerated candidates); otherwise the
   result is labelled (`BOUND_EXCEEDED`, heuristic or infeasible) rather than presented as optimal.

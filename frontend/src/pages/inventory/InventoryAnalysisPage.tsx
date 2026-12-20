@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ConfidenceTag, Disclaimer, ProjectionChart, RunStatus, STATUS_LABEL, STATUS_ORDER, Stat, StatusTag, num, when } from "../../components/inventory/Bits";
+import { SimulationPanel } from "../../components/inventory/SimulationPanel";
 import { Pagination } from "../../components/Pagination";
 import { EmptyState, ErrorState, LoadingState } from "../../components/States";
 import { inventoryApi } from "../../lib/inventoryApi";
@@ -76,6 +77,9 @@ function FindingPanel({ d }: { d: FindingDetail }) {
           {sc.outcome === "CONDITIONAL_BOUNDS" ? <p className="m-0 text-xs">Worst case stockout day: {sc.stockout_within_day_worst ?? "none within horizon"}. This is a bound, not a prediction.</p> : null}
         </div>
       ) : null}
+      {d.simulation ? (
+        <SimulationPanel sim={d.simulation} unit={unit} deterministic={d.projection ? d.projection.series : null} safetyStock={pol.thresholds?.safety_stock ?? null} productId={d.product_id} facilityId={d.facility_id} />
+      ) : null}
       {pol.violations && pol.violations.length > 0 ? <p className="m-0 text-[#f5b942]">Policy finding: {pol.violations.join(", ").replace(/_/g, " ").toLowerCase()} (a finding, not an order).</p> : null}
       {pol.missing && pol.missing.length > 0 ? <p className="m-0 text-xs text-(--color-muted)">Not supplied by the policy (unknown, not zero): {pol.missing.join(", ")}.</p> : null}
       <div>
@@ -113,6 +117,7 @@ export function InventoryAnalysisPage() {
   if (!Number.isInteger(aid) || aid < 1) return <EmptyState title="Not found">That analysis number is not valid.</EmptyState>;
   const a = meta.data?.analysis;
   const s = meta.data?.summary;
+  const hasSim = list.data?.items.some((f) => f.simulation_summary != null) ?? false;
   return (
     <div className="space-y-4">
       <Disclaimer />
@@ -162,7 +167,7 @@ export function InventoryAnalysisPage() {
         <div className="panel overflow-x-auto">
           <table className="tbl">
             <caption className="sr-only">Stockout findings, most severe first</caption>
-            <thead><tr><th>Product</th><th>Facility</th><th>Status</th><th className="num">Days of inventory</th><th className="num">Stockout day (projected)</th><th>Confidence</th><th>Scenario change</th><th><span className="sr-only">Open</span></th></tr></thead>
+            <thead><tr><th>Product</th><th>Facility</th><th>Status</th><th className="num">Days of inventory</th><th className="num">Stockout day (projected)</th>{hasSim ? <th className="num">Stockout probability (simulated)</th> : null}<th>Confidence</th><th>Scenario change</th><th><span className="sr-only">Open</span></th></tr></thead>
             <tbody>
               {list.data.items.map((f) => (
                 <tr key={f.id}>
@@ -170,6 +175,7 @@ export function InventoryAnalysisPage() {
                   <td><StatusTag status={f.status} /></td>
                   <td className="num">{f.days_of_inventory != null ? num(f.days_of_inventory) : "—"}</td>
                   <td className="num">{f.stockout_within_day != null ? f.stockout_within_day : "—"}</td>
+                  {hasSim ? <td className="num">{f.simulation_summary?.probability_within_horizon != null ? `${Math.round(f.simulation_summary.probability_within_horizon * 100)}%` : "not available"}</td> : null}
                   <td><ConfidenceTag value={f.confidence} /></td>
                   <td className="text-xs">{f.change ? f.change.replace(/_/g, " ").toLowerCase() : "—"}</td>
                   <td><button type="button" className="btn" aria-label={`Show details for ${f.product_name} at ${f.facility_name}`} onClick={() => setOpen(f)}>Details</button></td>

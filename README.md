@@ -25,7 +25,7 @@ and is labelled as observed, assessed, predicted or simulated.
 | Supplier risk | Rule-based score (`rm-1`) with evidence coverage and reliability: an indicator, not a probability |
 | Disruption scenarios | Deterministic what-if simulation of outages, delays and capacity loss |
 | Cascading impact | Which entities a disruption reaches through several tiers, bottlenecks and alternates |
-| Inventory & stockout | Inventory position, days of cover, projected stockouts (missing data is never treated as zero) |
+| Inventory & stockout | Inventory position, days of cover, projected stockouts (missing data is never treated as zero), optional probabilistic simulation of stockout risk and timing from recorded demand and delivery history |
 | Demand forecasting | Naive, seasonal, Holt-Winters, ARIMA-like and Croston models, chosen by rolling-origin validation |
 | Lead time & delivery risk | Ridge lead-time model and logistic late-delivery risk with leakage-safe evaluation |
 | Anomalies | Unusual lead times and demand periods, scored causally against each series' own history (robust z-score) |

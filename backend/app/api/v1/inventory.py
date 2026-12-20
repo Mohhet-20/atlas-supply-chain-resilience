@@ -23,7 +23,8 @@ from app.db.tenancy import request_session_factory
 from app.ingestion.constants import ALLOWED_DATE_FORMATS
 from app.inventory import calc, ingest, runs
 from app.inventory import config as cfg
-from app.inventory.analysis import window_demand
+from app.inventory import montecarlo as mc
+from app.inventory.analysis import history_demand, window_demand
 from app.models.enums import Provenance, SimStatus, SourceFormat
 from app.models.facility import Facility
 from app.models.inventory import (
@@ -147,12 +148,17 @@ def _finding(f: StockoutFinding, full: bool = False) -> dict[str, Any]:
         "severity_rank": f.severity_rank, "reason": f.reason, "change": f.change, "confidence": f.confidence, "coverage": f.coverage,
         "days_of_inventory": (f.coverage_days or {}).get("days"), "days_of_inventory_status": (f.coverage_days or {}).get("status"),
         "stockout_within_day": (f.projection or {}).get("stockout_within_day"), "explanation": f.explanation,
+        "simulation_summary": None if f.simulation is None else {
+            "status": f.simulation.get("status"), "probability_within_horizon": f.simulation.get("probability_within_horizon"),
+            "risk_class": f.simulation.get("risk_class"), "median_stockout_day": next((x["day"] for x in f.simulation.get("timing_percentiles") or [] if x["q"] == 0.5), None),
+        },
     }  # fmt: skip
     if full:
         out |= {
             "quantities": f.quantities, "demand": f.demand, "coverage_days": f.coverage_days, "policy": f.policy, "projection": f.projection,
             "scenario": f.scenario, "confidence_basis": f.confidence_basis, "coverage_detail": f.coverage_detail,
             "data_quality": f.data_quality, "assumptions": f.assumptions, "evidence": f.evidence, "disclaimer": cfg.DISCLAIMER,
+            "simulation": f.simulation,
         }  # fmt: skip
     return out
 
@@ -460,6 +466,48 @@ def demand_rate(
     return out | {
         "note": "Observed history only. This is not a forecast and missing periods are not treated as zero demand."
     }
+
+
+@router.get(
+    "/demand/stockout-backtest",
+    responses=ERR,
+    summary="Rolling-origin backtest of the simulated stockout probability against this item's own recorded demand",
+)
+def stockout_backtest(
+    db: DbSession, _a: Viewer, product_id: Annotated[int, Query(ge=1, le=2**31 - 1)], facility_id: Annotated[int, Query(ge=1, le=2**31 - 1)],
+    horizon_days: Annotated[int, Query(ge=7, le=30)] = 14, history_days: Annotated[int, Query(ge=60, le=730)] = 365,
+    iterations: Annotated[int, Query(ge=100, le=500)] = 300, seed: Annotated[int, Query(ge=0, le=2**31 - 1)] = 1,
+    block_days: Annotated[int, Query(ge=1, le=28)] = 7, min_history_days: Annotated[int, Query(ge=14, le=365)] = 28,
+    step_days: Annotated[int, Query(ge=1, le=90)] = 7, max_origins: Annotated[int, Query(ge=1, le=26)] = 20,
+    basis: Literal["AUTO", "CONSUMPTION", "DEMAND", "SALES"] = "AUTO", as_of: datetime | None = None,
+) -> dict[str, Any]:  # fmt: skip
+    """Tests the demand part of the simulation only (no receipts). Every origin sees only demand periods that ended
+    before it. Opening stock is set to several multiples of the horizon's expected demand so that both outcomes occur."""
+    prod = _get(db, Product, product_id, "Product")
+    _get(db, Facility, facility_id, "Facility")
+    at = as_of or utcnow()
+    conf = cfg.InventoryConfig(as_of=at, product_ids=[product_id], facility_ids=[facility_id])
+    rows = history_demand(db, conf, at.date(), history_days).get((product_id, facility_id), [])
+    obs = [calc.DemandObs(d.id, d.period_start, d.period_end, d.quantity, d.unit, d.kind.value) for d in rows]
+    kinds = [k for k in cfg.DEMAND_PRIORITY if any(o.kind == k for o in obs)]
+    kind = (kinds[0] if kinds else None) if basis == "AUTO" else basis
+    hist = mc.daily_history(
+        obs, kind=kind, unit=prod.unit_of_measure, start=at.date() - timedelta(days=history_days), end=at.date()
+    )
+    if hist["status"] == "conflicting_observations":
+        raise DomainValidationError("Demand periods of the same kind overlap, so daily demand cannot be rebuilt.")
+    covers = [round(horizon_days * m, 6) for m in (0.5, 0.75, 1.0, 1.25, 1.5)]
+    out = mc.backtest(hist, horizon=horizon_days, cover_days=covers, iterations=iterations, seed=seed, block_days=block_days, min_history_days=min_history_days, step_days=step_days, max_origins=max_origins)  # fmt: skip
+    used = set(hist["observation_ids"])
+    prov = sorted({d.provenance.value for d in rows if d.id in used})
+    synthetic = any(
+        p in ("SYNTHETIC_DEMO", "SIMULATED", "MODEL_ESTIMATE") for p in prov
+    )  # anything not recorded from operations
+    return out | {
+        "product_id": product_id, "facility_id": facility_id, "demand_kind": kind, "covered_days": hist["covered_days"], "as_of": at.isoformat(),
+        "data_provenance": prov, "validation": "NONE" if out["status"] != "OK" else "SYNTHETIC" if synthetic else "EMPIRICAL",
+        "validation_note": "Scored against this item's recorded demand. When that demand is synthetic, the scores show the method behaves as designed on that data; they say nothing about calibration on real operations.",
+    }  # fmt: skip
 
 
 @router.get("/replenishments", summary="Recorded inbound receipts (latest version of each reference)")

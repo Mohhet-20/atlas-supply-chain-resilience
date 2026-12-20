@@ -19,6 +19,12 @@ export function InventoryAnalysesPage() {
   const [impactId, setImpactId] = useState("");
   const [horizon, setHorizon] = useState("60");
   const [forecastId, setForecastId] = useState("");
+  const [simOn, setSimOn] = useState(false);
+  const [iters, setIters] = useState("1000");
+  const [seed, setSeed] = useState("1");
+  const [histDays, setHistDays] = useState("90");
+  const [varyDemand, setVaryDemand] = useState(true);
+  const [varyDelivery, setVaryDelivery] = useState(true);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<ApiError>();
   const fetcher = useCallback((s: AbortSignal) => inventoryApi.list(LIMIT, offset, s), [offset]);
@@ -28,12 +34,31 @@ export function InventoryAnalysesPage() {
   const validHorizon = Number.isInteger(h) && h >= 1 && h <= 365;
   const validImpact = impactId === "" || /^\d+$/.test(impactId);
   const validForecast = forecastId === "" || /^\d+$/.test(forecastId);
+  const it = Number(iters);
+  const sd = Number(seed);
+  const hd = Number(histDays);
+  const simProblem = !simOn
+    ? null
+    : !Number.isInteger(it) || it < 100 || it > 5000
+      ? "Paths must be a whole number from 100 to 5,000."
+      : validHorizon && it * h > 1_000_000
+        ? "Paths × horizon days must not exceed 1,000,000."
+        : !Number.isInteger(sd) || sd < 0
+          ? "Seed must be a whole number, 0 or more."
+          : !Number.isInteger(hd) || hd < 28 || hd > 730
+            ? "History must be 28 to 730 days."
+            : null;
 
   const start = async () => {
     setStarting(true);
     setStartError(undefined);
     try {
-      const a = await inventoryApi.start({ ...(impactId ? { impact_analysis_id: Number(impactId) } : {}), config: { horizon_days: h, ...(forecastId ? { forecast_run_id: Number(forecastId) } : {}) } });
+      const a = await inventoryApi.start({ ...(impactId ? { impact_analysis_id: Number(impactId) } : {}), config: {
+          horizon_days: h,
+          ...(forecastId ? { forecast_run_id: Number(forecastId) } : {}),
+          ...(simOn ? { simulation: { iterations: it, seed: sd, history_days: hd, demand_uncertainty: varyDemand, delivery_uncertainty: varyDelivery } } : {}),
+        },
+      });
       nav(`/inventory/analyses/${a.id}`);
     } catch (e) {
       setStartError(e instanceof ApiError ? e : new ApiError("Unexpected error.", 0, "unexpected"));
@@ -60,11 +85,36 @@ export function InventoryAnalysesPage() {
             <span>Forecast run number (optional, demand from a forecast)</span>
             <input className="input w-36" inputMode="numeric" value={forecastId} onChange={(e) => setForecastId(e.target.value)} />
           </label>
-          <button type="button" className="btn" disabled={!canStart || starting || !validHorizon || !validImpact || !validForecast} onClick={() => void start()}>
+          <button type="button" className="btn" disabled={!canStart || starting || !validHorizon || !validImpact || !validForecast || simProblem != null} onClick={() => void start()}>
             {starting ? "Starting…" : impactId ? "Run scenario analysis" : "Run baseline analysis"}
           </button>
           <Link to="/impact">Find an impact analysis</Link>
         </div>
+        <fieldset className="m-0 space-y-2 border-0 p-0 text-sm">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={simOn} onChange={(e) => setSimOn(e.target.checked)} />
+            <span>Add a probabilistic simulation (resamples this item's recorded demand and supplier delivery delays)</span>
+          </label>
+          {simOn ? (
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex flex-col gap-1">
+                <span>Paths (100–5,000)</span>
+                <input className="input w-28" inputMode="numeric" value={iters} onChange={(e) => setIters(e.target.value)} />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Seed (same seed, same result)</span>
+                <input className="input w-28" inputMode="numeric" value={seed} onChange={(e) => setSeed(e.target.value)} />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Demand history (days)</span>
+                <input className="input w-28" inputMode="numeric" value={histDays} onChange={(e) => setHistDays(e.target.value)} />
+              </label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={varyDemand} onChange={(e) => setVaryDemand(e.target.checked)} /> Vary demand</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={varyDelivery} onChange={(e) => setVaryDelivery(e.target.checked)} /> Vary receipt timing</label>
+            </div>
+          ) : null}
+          {simProblem ? <p role="alert" className="m-0 text-xs text-(--color-danger)">{simProblem}</p> : null}
+        </fieldset>
         {!canStart ? <Needs role="editor" me={me} /> : null}
         {startError ? <p role="alert" className="m-0 text-sm text-(--color-danger)">{startError.message}</p> : null}
       </section>

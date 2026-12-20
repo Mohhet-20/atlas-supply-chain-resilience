@@ -12,9 +12,9 @@ pytestmark = pytest.mark.sqlite_only  # SQLite files, PRAGMAs and DDL; see conft
 
 
 def test_head_revision_is_recorded_and_applied(engine):
-    assert head_revision() == "0023"
-    assert current_revision(engine) == "0023"
-    assert assert_schema_current(engine) == "0023"
+    assert head_revision() == "0024"
+    assert current_revision(engine) == "0024"
+    assert assert_schema_current(engine) == "0024"
 
 
 def test_models_match_migrations_no_drift(engine):

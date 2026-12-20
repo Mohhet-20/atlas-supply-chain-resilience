@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { PASSWORD, ROUTES, signIn, trackErrors, USER } from "./helpers";
+import { openSimulatedFinding, PASSWORD, ROUTES, signIn, trackErrors, USER } from "./helpers";
 
 const API = "http://127.0.0.1:8765/api/v1";
 
@@ -94,6 +94,19 @@ test.describe("demo decision workflow", () => {
   test("inventory: the projected stockout is labelled as a projection", async ({ page }) => {
     await page.goto("/inventory");
     await expect(page.getByText(/projected stockout/i).first()).toBeVisible();
+  });
+
+  test("inventory: a probabilistic simulation runs from the UI and explains its result", async ({ page }) => {
+    await openSimulatedFinding(page); // a 409 while the run is still in progress is expected, so tracking starts after
+    const errors = trackErrors(page);
+    const panel = page.getByTestId("simulation-panel");
+    await expect(panel.getByRole("heading", { name: /Probabilistic simulation \(simulated, stk-mc-1, 300 paths, seed 7\)/ })).toBeVisible();
+    await expect(panel.getByText(/In 300 simulated paths, \d+% ran out of stock within 60 days/)).toBeVisible();
+    await expect(panel.getByRole("img", { name: /Simulated inventory in EA/ })).toBeVisible();
+    await expect(panel.getByText(/have not been checked against outcomes/)).toBeAttached();
+    await panel.getByRole("button", { name: "Run backtest" }).click();
+    await expect(page.getByTestId("backtest-result")).toContainText(/Validation: synthetic data/);
+    expect(errors).toEqual([]);
   });
 
   test("alerts: both demo alerts are listed and one can be acknowledged", async ({ page }) => {

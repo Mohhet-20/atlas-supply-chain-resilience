@@ -328,6 +328,9 @@ class StockoutFinding(TenantOwned, Base):
     assumptions: Mapped[Any] = mapped_column(JSON)
     evidence: Mapped[Any] = mapped_column(JSON)  # ids of the positions, demand rows, receipts and policy used
     explanation: Mapped[str] = mapped_column(Text)
+    simulation: Mapped[Any | None] = mapped_column(
+        JSON, nullable=True
+    )  # probabilistic stockout simulation (stk-mc-1); NULL when the analysis did not request one
 
     __table_args__ = (
         UniqueConstraint("analysis_id", "product_id", "facility_id", name="uq_stockout_findings_pair"),

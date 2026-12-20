@@ -13,7 +13,7 @@ flowchart LR
     ENG["Domain engines<br/>graph · risk · scenarios · impact · inventory · forecast<br/>lead time · model ops · routing · sourcing · invopt · resilience · decision"]
   end
   W["Worker (embedded or python -m app.worker)<br/>alert tick · integration sync · webhook delivery · exports"]
-  DB[("SQLite or PostgreSQL<br/>Alembic 0001-0023")]
+  DB[("SQLite or PostgreSQL<br/>Alembic 0001-0024")]
   UI -- "HTTPS JSON, bearer token" --> MW --> R --> AUTH --> ENG --> DB
   W --> DB
 ```

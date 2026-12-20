@@ -18,13 +18,14 @@ the software, not predictive performance.
 | Disruption simulation | **Simulation** (deterministic) | Rule-driven propagation over graph with documented assumptions | Engine tests | Results are scenario outcomes, not forecasts |
 | Cascading impact | **Structural analysis** | Tiered exposure, criticality, alternatives | Engine tests | Potential exposure, not predicted loss |
 | Network vulnerability `vul-1` | **Graph algorithms + transparent weighted score** | Dominator tree (single points of failure), alternative origins, reach, Brandes betweenness | Dominators and betweenness checked against brute force on random graphs | Structural only: no capacity, volume or shares; scores are rankings, not probabilities |
+| Probabilistic stockout `stk-mc-1` | **Simulation** (seeded Monte Carlo, empirical resampling) | Circular block bootstrap of recorded daily demand; per-supplier empirical receipt delays with pooled and no-delay fallbacks; censored stockout-day percentiles; one-at-a-time sensitivity | Path equal to the deterministic projection on 300 random cases; Binomial and two-point analytic checks; leakage tests; rolling-origin backtest (Brier score, reliability) | Not calibrated on real data; demand and delays assumed to vary as in the history window, independently |
 | Anomaly detection `anom-1` | **Robust statistics** | Causal modified z-score (median/MAD) per series; intermittent series scored on non-zero sizes | Hand-computed values, causality test, false-positive rate on normal noise | No seasonality adjustment; an anomaly is not a disruption |
 | Thresholds | **Human-configured** | Alert rules, stockout thresholds, service targets | Config validation tests | Defaults are examples, not industry benchmarks |
 
 Not present: deep learning, gradient boosting, clustering, NLP, computer vision, SHAP/LIME, any
 externally trained or downloaded model, any model-serving infrastructure.
 
-Reproducibility: forecasting, replenishment simulation and permutation importance take explicit seeds and the
+Reproducibility: forecasting, replenishment simulation, stockout simulation and permutation importance take explicit seeds and the
 tests assert repeatable output; model runs store version, configuration and input fingerprints. Cross-platform
 bitwise reproducibility was not tested.
 

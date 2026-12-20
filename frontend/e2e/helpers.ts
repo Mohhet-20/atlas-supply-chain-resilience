@@ -38,3 +38,20 @@ export const ROUTES: [string, RegExp][] = [
   ["/transport", /Transportation/], ["/sourcing", /Sourcing/], ["/replenishment", /Inventory Intelligence/],
   ["/resilience", /Resilience Optimization/], ["/decision", /Decision Center/], ["/integrations", /Integrations/], ["/admin", /Administration/],
 ];
+
+/** Start a stockout analysis with the probabilistic simulation through the UI and open the controller's finding. */
+export async function openSimulatedFinding(page: Page) {
+  await page.goto("/inventory/analyses");
+  await page.getByLabel(/Add a probabilistic simulation/).check();
+  await page.getByLabel(/^Paths/).fill("300");
+  await page.getByLabel(/^Seed/).fill("7");
+  await page.getByRole("button", { name: "Run baseline analysis" }).click();
+  await expect(page).toHaveURL(/\/inventory\/analyses\/\d+$/);
+  const details = page.getByRole("button", { name: /Show details for DEMO Controller Unit/ });
+  await expect(async () => {
+    await page.reload(); // the analysis runs in the background; its findings appear when it finishes
+    await expect(details).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
+  await details.click();
+  await expect(page.getByTestId("simulation-panel")).toBeVisible();
+}

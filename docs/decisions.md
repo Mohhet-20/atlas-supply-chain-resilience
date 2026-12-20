@@ -119,5 +119,21 @@ system as it is; [architecture.md](architecture.md) has the component view.
 - **Why.** Sampling durations or severities from invented distributions would present assumptions as uncertainty
   estimates. Comparing explicit scenarios (7 days vs 14 days, with and without an alternate) answers the same question
   honestly.
-- **Extension point.** Stockout analysis is the natural place for distributional uncertainty: demand and receipt
-  delays both have recorded history to bootstrap from.
+- **Applied to stockouts (`stk-mc-1`).** Stockout analysis now has an optional probabilistic simulation, because both
+  of its uncertain inputs have recorded history:
+  - demand is resampled by circular block bootstrap of the item's covered days;
+  - receipt timing is resampled from the supplier's completed-delivery delays, falling back to the pool of all
+    suppliers, then to no delay.
+
+  It sits beside the deterministic projection and never replaces it. It runs inside the existing analysis run (no
+  new infrastructure) and is stored in one nullable JSON column (migration `0024`). Its probabilities are labelled
+  as not calibrated unless a backtest on the item's own history says otherwise. Details:
+  [methodology/probabilistic-stockout.md](methodology/probabilistic-stockout.md).
+- **Alternatives rejected for stockouts.** Three were considered:
+  - Parametric demand (normal or Poisson) was rejected, because it would impose a shape the data may not have; it
+    also handles intermittent demand badly and can produce negative demand.
+  - A separate run type and results table was rejected, because the simulation needs exactly the inputs and
+    lifecycle of a stockout analysis.
+  - Adapting the replenishment-policy Monte Carlo was rejected, because it simulates order policies, not the
+    projection's receipt and stockout definitions. A property test instead pins the simulation's path to
+    `calc.project_series`.

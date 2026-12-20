@@ -162,7 +162,108 @@ export interface AnalysisConfig {
   allocated_overlap: string;
   forecast_run_id?: number | null;
   forecast_conversion_factor?: number | null;
+  simulation?: SimulationConfig | null;
   [k: string]: unknown;
+}
+export interface SimulationConfig {
+  iterations?: number;
+  seed?: number;
+  history_days?: number;
+  min_history_days?: number;
+  block_days?: number;
+  demand_uncertainty?: boolean;
+  delivery_uncertainty?: boolean;
+  min_delivery_observations?: number;
+  probability_windows?: number[];
+  percentiles?: number[];
+  min_stockout_events?: number;
+  alert_probability?: number;
+}
+export interface SimProbability {
+  probability: number;
+  count: number;
+  iterations: number;
+  standard_error: number;
+}
+export interface SimPercentile {
+  q: number;
+  status: "OK" | "BEYOND_HORIZON" | "INSUFFICIENT_EVENTS";
+  day: number | null;
+  date: string | null;
+}
+export interface SimBand {
+  day: number;
+  p10: number;
+  p50: number;
+  p90: number;
+  mean: number;
+}
+export interface SimDist {
+  mean: number;
+  p10: number;
+  p50: number;
+  p90: number;
+}
+export interface SimRecommendation {
+  rule: string;
+  action: string;
+  rationale: string;
+  evidence: Record<string, unknown>;
+}
+export interface Simulation {
+  method: string;
+  label: string;
+  status: "OK" | "NOT_RUN" | "INSUFFICIENT_HISTORY";
+  reason?: string;
+  settings: Required<SimulationConfig>;
+  calibration_note: string;
+  horizon_days?: number;
+  opening?: number;
+  as_of_date?: string;
+  history?: { kind: string | null; start: string; end: string; covered_days: number; periods: number; mean_daily: number | null; zero_share: number | null; deterministic_rate_per_day?: number | null };
+  delivery?: { receipts: { reference: string | null; supplier_id: number | null; expected_day: number; quantity: number; delay_source: string; delay_observations: number; own_supplier_observations: number }[]; varied: boolean };
+  probability_by_window?: Record<string, SimProbability>;
+  probability_within_horizon?: number;
+  probability_no_stockout?: number;
+  risk_class?: "HIGH" | "ELEVATED" | "LOW" | "MINIMAL";
+  risk_note?: string;
+  timing_percentiles?: SimPercentile[];
+  stockout_day_histogram?: { day: number; count: number }[];
+  inventory_bands?: SimBand[];
+  ending_inventory?: SimDist;
+  minimum_inventory?: SimDist;
+  expected_shortage?: number;
+  probability_shortage?: SimProbability;
+  probability_below_safety_stock?: SimProbability | null;
+  varied?: { demand: boolean; delivery: boolean };
+  decomposition?: { demand_only: number; delivery_only: number; combined: number; dominant: "DEMAND" | "DELIVERY" | "SIMILAR"; note: string } | null;
+  deterministic?: { stockout_within_day: number | null; simulated_probability_by_that_day: number | null };
+  recommendations?: SimRecommendation[];
+  explanation?: string;
+  assumptions?: string[];
+}
+export interface SimulationSummary {
+  status: Simulation["status"];
+  probability_within_horizon: number | null;
+  risk_class: Simulation["risk_class"] | null;
+  median_stockout_day: number | null;
+}
+export interface Backtest {
+  status: "OK" | "INSUFFICIENT_HISTORY";
+  scope: string;
+  horizon_days: number;
+  origins: number;
+  cases: number;
+  iterations: number;
+  brier_score?: number;
+  brier_score_deterministic?: number;
+  base_rate?: number;
+  reliability?: { from: number; to: number; cases: number; mean_probability: number; observed_frequency: number }[];
+  note?: string;
+  validation: "EMPIRICAL" | "SYNTHETIC" | "NONE";
+  validation_note: string;
+  data_provenance?: string[];
+  covered_days: number;
 }
 export interface Analysis {
   id: number;
@@ -238,6 +339,7 @@ export interface Finding {
   days_of_inventory_status: string | null;
   stockout_within_day: number | null;
   explanation: string;
+  simulation_summary?: SimulationSummary | null;
 }
 export interface Projection {
   series: number[];
@@ -301,6 +403,7 @@ export interface FindingDetail extends Finding {
   assumptions: string[];
   evidence: Record<string, unknown>;
   disclaimer: string;
+  simulation?: Simulation | null;
 }
 export interface CompareItem {
   product_id: number;
