@@ -11,7 +11,7 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from app.leadtime.semantics import Delivery
@@ -19,6 +19,13 @@ from app.models.delivery import DeliveryEvent, DeliverySnapshot
 
 _TS = ("order_at", "confirmed_at", "promised_dispatch_at", "dispatched_at", "arrived_at", "received_at", "cancelled_at")
 _EVENT_FIELD = {"ORDER_CREATED": "order_at", "ORDER_CONFIRMED": "confirmed_at", "DISPATCHED": "dispatched_at", "ARRIVED": "arrived_at", "RECEIVED": "received_at", "CANCELLED": "cancelled_at"}  # fmt: skip
+
+
+def _columns(model: type) -> list[Any]:
+    """Every mapped column of ``model`` as ORM attributes. Selecting them returns light rows with the same attribute names
+    as the mapped objects (what ``resolve_one`` reads) without building ORM instances, which dominated large loads.
+    ORM attributes, not table columns, so the tenant filter (``app.db.tenancy``) still applies."""
+    return [getattr(model, a.key) for a in inspect(model).column_attrs]
 
 
 def key_of(ref: str, product_id: int) -> str:
@@ -93,7 +100,7 @@ def load_deliveries(
     session: Session, *, as_of: datetime | None = None, supplier_id: int | None = None, destination_id: int | None = None,
     product_id: int | None = None, refs: list[str] | None = None, limit: int | None = None,
 ) -> list[Delivery]:  # fmt: skip
-    q = select(DeliverySnapshot)
+    q = select(*_columns(DeliverySnapshot))
     if supplier_id:
         q = q.where(DeliverySnapshot.supplier_id == supplier_id)
     if destination_id:
@@ -104,16 +111,17 @@ def load_deliveries(
         q = q.where(DeliverySnapshot.delivery_ref.in_(refs))
     if as_of is not None:
         q = q.where(DeliverySnapshot.observed_at <= as_of)
-    groups: dict[str, list[DeliverySnapshot]] = defaultdict(list)
-    for s in session.scalars(q.order_by(DeliverySnapshot.id)):
+    groups: dict[str, list[Any]] = defaultdict(list)
+    for s in session.execute(q.order_by(DeliverySnapshot.id)):
         groups[key_of(s.delivery_ref, s.product_id)].append(s)
     keys = sorted(groups)
     if limit is not None:
         keys = keys[: limit + 1]
     ref_set = sorted({groups[k][0].delivery_ref for k in keys})
-    ev: dict[str, list[DeliveryEvent]] = defaultdict(list)
+    ev: dict[str, list[Any]] = defaultdict(list)
+    ecols = _columns(DeliveryEvent)
     for i in range(0, len(ref_set), 400):
-        for e in session.scalars(select(DeliveryEvent).where(DeliveryEvent.delivery_ref.in_(ref_set[i : i + 400]))):
+        for e in session.execute(select(*ecols).where(DeliveryEvent.delivery_ref.in_(ref_set[i : i + 400]))):
             ev[e.delivery_ref].append(e)
     out = []
     for k in keys:

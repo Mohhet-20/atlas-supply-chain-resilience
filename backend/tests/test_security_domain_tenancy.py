@@ -207,6 +207,67 @@ def test_cached_summaries_are_never_shared_across_organisations(two):
     assert ob.json().get("meta", {}).get("cached") is not True
 
 
+def test_anomaly_reports_read_only_the_callers_demand_and_deliveries(two):
+    """Both anomaly reports read stored rows with column selects; each organisation must see only its own series."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.inventory import ingest as inv_ingest
+    from app.leadtime import ingest as lt_ingest
+    from app.models.delivery import DeliveryImportKind
+    from app.models.inventory import ImportKind
+    from tests.inventory_helpers import csv_of, d
+    from tests.leadtime_helpers import iso
+
+    c, h = two["c"], two["h"]
+    orgs = {"anna": 1, "beatrice": two["org2"]}
+    spike = {"anna": 95, "beatrice": 500}
+    slow = {"anna": 40, "beatrice": 90}
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    for who, org in orgs.items():
+        p = c.post(f"{API}/products", json={"name": f"{who} widget", "unit_of_measure": "EA"}, headers=h[who])
+        assert p.status_code == 201, p.text
+        pc, fc, sc = p.json()["code"], two[who]["facility"]["code"], two[who]["suppliers"][0]["code"]
+        demand = [[pc, fc, "CONSUMPTION", d(i + 1), d(i), 10 + i % 3, "EA"] for i in range(1, 30)]
+        demand.append([pc, fc, "CONSUMPTION", d(1), d(0), spike[who], "EA"])
+        lines = []
+        for i in range(25):
+            order = now - timedelta(days=300 - 7 * i)
+            arrive = order + timedelta(days=slow[who] if i == 24 else 10 + i % 2)
+            lines.append(
+                [f"PO-{i}", pc, fc, sc, 100, "EA", iso(order), iso(arrive), iso(arrive), "DELIVERED", iso(arrive)]
+            )
+        scoped = tenant_session_factory(c.app.state.session_factory, org)
+        with scoped() as s, s.begin():
+            inv_ingest.commit(
+                s, ImportKind.DEMAND, csv_of(["product_code", "facility_code", "kind", "period_start", "period_end", "quantity", "unit"], demand),
+                source_label="synthetic", provenance=Provenance.SYNTHETIC_DEMO, requested_by=who, file_name="d.csv", atomic=True,
+                fmt="CSV", encoding=None, delimiter=",", mapping=None, date_format="%Y-%m-%d", max_rows=1000,
+            )  # fmt: skip
+        with scoped() as s, s.begin():
+            _b, _n, _p = lt_ingest.commit(
+                s, DeliveryImportKind.DELIVERIES,
+                csv_of(["delivery_ref", "product_code", "destination_facility_code", "supplier_code", "quantity", "unit",
+                        "order_at", "arrived_at", "received_at", "status", "observed_at"], lines),
+                source_label="synthetic", provenance=Provenance.SYNTHETIC_DEMO, requested_by=who, file_name="l.csv", atomic=True,
+                fmt="CSV", encoding=None, delimiter=",", mapping=None, time_zone="UTC", date_format="%Y-%m-%d", max_rows=1000,
+                chronology_tolerance_hours=0.0,
+            )  # fmt: skip
+            assert _b.rows_accepted == 25, _b.summary
+    for who in orgs:
+        dem = c.get("/api/v1/anomalies/demand", headers=h[who])
+        assert dem.status_code == 200, dem.text
+        body = dem.json()
+        assert body["summary"]["series"] == 1 and body["summary"]["values_scored"] > 0
+        assert [a["value"] for a in body["anomalies"]] == [spike[who]]
+        assert {s["product_name"] for s in body["series"]} == {f"{who} widget"}
+        lt = c.get("/api/v1/anomalies/lead-time", headers=h[who])
+        assert lt.status_code == 200, lt.text
+        body = lt.json()
+        assert body["summary"]["series"] == 1
+        assert [a["value"] for a in body["anomalies"]] == [slow[who]]
+        assert {s["supplier_name"] for s in body["series"]} == {two[who]["suppliers"][0]["name"]}
+
+
 # ---- mechanism -------------------------------------------------------------------------------------------------------
 
 

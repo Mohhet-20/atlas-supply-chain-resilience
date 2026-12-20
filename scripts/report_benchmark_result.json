@@ -1,0 +1,199 @@
+{
+  "python": "3.11.9",
+  "machine": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+  "data": "SYNTHETIC",
+  "results": [
+    {
+      "size": "small",
+      "config": {
+        "sup": 100,
+        "fac": 200,
+        "prod": 200,
+        "series": 50,
+        "periods": 52,
+        "deliveries": 2000
+      },
+      "deliveries_imported": 2000,
+      "seed_seconds": 1.5,
+      "vulnerability": {
+        "cold_ms": 182.5,
+        "warm_median_ms": 32.5,
+        "warm_max_ms": 151.4,
+        "warm_n": 7,
+        "sql_statements": [
+          7
+        ],
+        "peak_python_mb": 2.1,
+        "result": {
+          "nodes": 497,
+          "flow_edges": 819,
+          "origins": 97,
+          "unrooted": 0,
+          "products": 200
+        }
+      },
+      "demand_anomalies": {
+        "cold_ms": 285.9,
+        "warm_median_ms": 28.7,
+        "warm_max_ms": 146.3,
+        "warm_n": 7,
+        "sql_statements": [
+          4
+        ],
+        "peak_python_mb": 1.4,
+        "result": {
+          "series": 50,
+          "values_scored": 2200,
+          "anomalies": 37,
+          "high": 27,
+          "low": 10
+        }
+      },
+      "lead_time_anomalies": {
+        "cold_ms": 91.4,
+        "warm_median_ms": 88.4,
+        "warm_max_ms": 220.5,
+        "warm_n": 7,
+        "sql_statements": [
+          8
+        ],
+        "peak_python_mb": 3.5,
+        "result": {
+          "series": 100,
+          "values_scored": 1200,
+          "anomalies": 38,
+          "high": 21,
+          "low": 17
+        }
+      }
+    },
+    {
+      "size": "medium",
+      "config": {
+        "sup": 400,
+        "fac": 800,
+        "prod": 800,
+        "series": 200,
+        "periods": 104,
+        "deliveries": 8000
+      },
+      "deliveries_imported": 8000,
+      "seed_seconds": 6.4,
+      "vulnerability": {
+        "cold_ms": 345.2,
+        "warm_median_ms": 130.4,
+        "warm_max_ms": 220.2,
+        "warm_n": 7,
+        "sql_statements": [
+          9
+        ],
+        "peak_python_mb": 7.2,
+        "result": {
+          "nodes": 1992,
+          "flow_edges": 3192,
+          "origins": 392,
+          "unrooted": 0,
+          "products": 800
+        }
+      },
+      "demand_anomalies": {
+        "cold_ms": 563.3,
+        "warm_median_ms": 334.2,
+        "warm_max_ms": 346.7,
+        "warm_n": 7,
+        "sql_statements": [
+          4
+        ],
+        "peak_python_mb": 11.6,
+        "result": {
+          "series": 200,
+          "values_scored": 19200,
+          "anomalies": 332,
+          "high": 246,
+          "low": 86
+        }
+      },
+      "lead_time_anomalies": {
+        "cold_ms": 471.2,
+        "warm_median_ms": 451.1,
+        "warm_max_ms": 459.6,
+        "warm_n": 7,
+        "sql_statements": [
+          23
+        ],
+        "peak_python_mb": 13.8,
+        "result": {
+          "series": 200,
+          "values_scored": 6400,
+          "anomalies": 104,
+          "high": 56,
+          "low": 48
+        }
+      }
+    },
+    {
+      "size": "large",
+      "config": {
+        "sup": 1000,
+        "fac": 2000,
+        "prod": 2000,
+        "series": 480,
+        "periods": 104,
+        "deliveries": 19000
+      },
+      "deliveries_imported": 19000,
+      "seed_seconds": 15.2,
+      "vulnerability": {
+        "cold_ms": 470.9,
+        "warm_median_ms": 373.5,
+        "warm_max_ms": 526.8,
+        "warm_n": 7,
+        "sql_statements": [
+          17
+        ],
+        "peak_python_mb": 15.9,
+        "result": {
+          "nodes": 4983,
+          "flow_edges": 8033,
+          "origins": 983,
+          "unrooted": 0,
+          "products": 2000
+        }
+      },
+      "demand_anomalies": {
+        "cold_ms": 1156.5,
+        "warm_median_ms": 704.5,
+        "warm_max_ms": 927.3,
+        "warm_n": 7,
+        "sql_statements": [
+          4
+        ],
+        "peak_python_mb": 28.7,
+        "result": {
+          "series": 480,
+          "values_scored": 46080,
+          "anomalies": 878,
+          "high": 672,
+          "low": 206
+        }
+      },
+      "lead_time_anomalies": {
+        "cold_ms": 984.8,
+        "warm_median_ms": 1029.9,
+        "warm_max_ms": 1154.0,
+        "warm_n": 7,
+        "sql_statements": [
+          51
+        ],
+        "peak_python_mb": 32.8,
+        "result": {
+          "series": 200,
+          "values_scored": 17400,
+          "anomalies": 172,
+          "high": 82,
+          "low": 90
+        }
+      }
+    }
+  ]
+}

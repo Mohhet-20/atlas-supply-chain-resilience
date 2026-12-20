@@ -95,19 +95,20 @@ def demand_anomalies(
     session: Session, *, params: Params, product_id: int | None, facility_id: int | None, max_records: int, limit: int
 ) -> dict[str, Any]:
     """Demand periods whose quantity is unusual for their product, facility and demand kind. Adjustments are excluded."""
-    q = select(DemandObservation).where(DemandObservation.kind != DemandKind.ADJUSTMENT)
+    D = DemandObservation
+    # Column rows, not ORM objects: building ~50,000 mapped instances took over half the request (see report_benchmark).
+    q = select(D.product_id, D.facility_id, D.kind, D.period_start, D.period_end, D.quantity, D.unit)
+    q = q.where(D.kind != DemandKind.ADJUSTMENT)
     if product_id:
         q = q.where(DemandObservation.product_id == product_id)
     if facility_id:
         q = q.where(DemandObservation.facility_id == facility_id)
-    rows = list(
-        session.scalars(q.order_by(DemandObservation.period_start, DemandObservation.id).limit(max_records + 1))
-    )
+    rows = list(session.execute(q.order_by(D.period_start, D.id).limit(max_records + 1)))
     if len(rows) > max_records:
         raise DomainValidationError(
             f"The scope holds more than {max_records} demand periods; narrow it by product or facility."
         )
-    groups: dict[tuple[int, int, str], list[DemandObservation]] = defaultdict(list)
+    groups: dict[tuple[int, int, str], list[Any]] = defaultdict(list)
     for r in rows:
         groups[(r.product_id, r.facility_id, r.kind.value)].append(r)
     prod_names = _names(session, Product, {k[0] for k in groups})
