@@ -45,6 +45,7 @@ budget all apply unchanged.
 | `history_days` | 90 | 28–730 | Demand history resampled. |
 | `min_history_days` | 28 | 14–365 | Covered days needed before demand is simulated. |
 | `block_days` | 7 | 1–28 | Length of the resampled blocks of consecutive days. |
+| `recency_half_life_days` | off | 7–365 | Weight recent demand blocks more (below). Off means every block start is equally likely. |
 | `demand_uncertainty` | on | | Vary demand. Off means demand follows the deterministic projection. |
 | `delivery_uncertainty` | on | | Vary receipt timing. Off means every receipt arrives on its expected date. |
 | `delivery_history_days` | 365 | 30–1095 | Completed deliveries considered. |
@@ -72,11 +73,33 @@ The defaults are stated choices, not values tuned on data.
    - Runs of zero days survive, so intermittent demand keeps its zero share. A test checks that an 80% zero history
      stays at 80% within ±2%.
    - Short-range autocorrelation (for example, weekly patterns within a block) is kept.
-4. **Adjustments** are not resampled. The deterministic rate nets them in, so the two demand levels can differ, and
+4. **Recency weighting (optional).** With `recency_half_life_days` set, block starts are no longer uniform. Each
+   start is weighted 0.5^(age of the block's newest day / half-life), so a block a half-life older carries half the
+   weight, and blocks do not wrap around the end. The result reports the *effective number of starting points*,
+   (Σw)²/Σw², which says how much of the history still carries weight.
+5. **Adjustments** are not resampled. The deterministic rate nets them in, so the two demand levels can differ, and
    the finding shows both means.
 
 When the projection is driven by a forecast run, the simulation still resamples recorded history and says so: the
 two then describe different demand assumptions.
+
+### Why recency weighting is optional, not the default
+
+On the synthetic series below, the backtest (rolling origin, 26 origins, 14-day horizon, 5 opening levels, 300 paths;
+3 data seeds each) gave these Brier scores (lower is better):
+
+| Synthetic demand | Equal weights | Half-life 14 | Half-life 28 | Half-life 56 |
+|---|---|---|---|---|
+| Rising linearly (5 → 15 a day over 300 days) | 0.26–0.31 | 0.08–0.10 | 0.10–0.14 | 0.15–0.21 |
+| Step change (6 → 14 a day at day 200) | 0.24 | 0.07–0.08 | 0.09–0.11 | 0.14–0.16 |
+| Flat (10 a day) | 0.046–0.053 | 0.049–0.066 | 0.046–0.053 | 0.043–0.049 |
+
+Weighting helps a lot when the level of demand shifts, and makes little difference, sometimes slightly worse, when it
+does not: with less history carrying weight, the spread is estimated from fewer days.
+
+Because these series are synthetic, the default stays unweighted, which also leaves existing results unchanged. The
+simulation panel's backtest runs both settings on the item's own history, so the choice can be made per item on its
+own evidence. A test pins the step-change result.
 
 ## Receipt-timing sampling
 
@@ -175,6 +198,20 @@ These are rule-based and never automatic. Each states the rule that fired and th
 | `THIN_DELIVERY_HISTORY` | Some receipts use pooled delays or no delay at all. |
 | `NO_ACTION_INDICATED` | Nothing else fired and P < 5%. |
 
+## Alerts
+
+An alert rule using the `stockout_probability` detector reads the newest completed baseline analysis that requested a
+simulation. It looks at the 20 newest baseline analyses, so a newer analysis without a simulation does not hide it.
+It raises an alert for each product-facility pair whose simulated probability for the horizon, or for `within_days`,
+is at or above the rule's threshold.
+
+| Property | Value |
+|---|---|
+| Basis | `predicted`, the same as projected stockouts. The alert text and evidence say the probability is simulated and not calibrated. |
+| Evidence | Method, count of paths, simulation error, median stockout day, deterministic stockout day and seed. |
+| No data, never matched | An analysis older than `max_age_days`; a pair whose simulation did not run; a window the analysis did not compute. |
+| Auto-resolve | Supported: when a newer simulation evaluates the pair below the threshold, its open alert is resolved. Pairs not evaluated keep their alert. |
+
 ## Backtest
 
 The endpoint is `GET /inventory/demand/stockout-backtest`. It is a rolling-origin backtest of the **demand model
@@ -240,7 +277,10 @@ pairs as not analysed. The backtest at its largest settings (26 origins × 5 ope
   longer than a block, promotions and supply changes are not modelled.
 - **Trends.** With a trend, the simulation and the deterministic projection disagree for a known reason. In the demo
   world, demand for the controller rises over 90 days. The deterministic rate (last 30 days) gives a stockout on day
-  23, while the simulation (resampling all 90 days) gives a median of day 26. The finding shows both demand levels.
+  23, while the unweighted simulation (resampling all 90 days) gives a median of day 26. The finding shows both demand
+  levels. With recency weighting the median moves to day 25 (half-life 28) or day 23 (half-life 14), on the demo's
+  inputs, 300 paths, seed 7. No trend is extrapolated, though: future demand is never above the largest recorded
+  values.
 - **Independence.** Demand and receipt delays are drawn independently. Receipts of the same supplier draw their delays
   independently, so correlated delays (one late shipment holding several orders) are not represented.
 - **Coarse periods.** Variation inside a multi-day period is invisible, which understates variability.

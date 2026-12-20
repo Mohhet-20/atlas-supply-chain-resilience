@@ -431,3 +431,72 @@ def test_backtest_needs_history():
         max_origins=10,
     )
     assert res["status"] == "INSUFFICIENT_HISTORY" and res["cases"] == 0
+
+
+# ------------------------------------------------------------------ recency weighting
+
+
+def test_recency_weights_favour_recent_blocks():
+    ages = list(range(59, -1, -1))  # oldest first, newest is 0 days old
+    cum, eff = mc.recency_weights(ages, 7, 14)
+    w = [cum[0]] + [b - a for a, b in zip(cum, cum[1:], strict=False)]
+    assert len(w) == 54 and w == sorted(w) and w[-1] == pytest.approx(1.0)
+    assert w[-15] == pytest.approx(0.5, rel=1e-9)  # 14 days older: half the weight
+    assert 1 < eff < 54
+    _, eff_flat = mc.recency_weights(ages, 7, 1e9)
+    assert eff_flat == pytest.approx(54, rel=1e-6)  # an enormous half-life is the unweighted, non-wrapping bootstrap
+
+
+def test_weighted_bootstrap_never_wraps_and_leans_recent():
+    hist = [float(i) for i in range(60)]  # a ramp: recent values are larger
+    cum, _ = mc.recency_weights(list(range(59, -1, -1)), 7, 10)
+    out = mc.block_bootstrap(random.Random(3), hist, 7000, 7, cum)
+    for b in range(0, 7000, 7):
+        assert all(out[b + i + 1] - out[b + i] == 1 for i in range(6))  # consecutive, never 59 -> 0
+    plain = mc.block_bootstrap(random.Random(3), hist, 7000, 7)
+    w = [cum[0]] + [b - a for a, b in zip(cum, cum[1:], strict=False)]
+    expected = sum(wi * (st + 3) for st, wi in enumerate(w)) / sum(w)  # mean of a block starting at st is st + 3
+    assert expected == pytest.approx(43.377, abs=1e-3)
+    assert sum(out) / len(out) == pytest.approx(expected, abs=0.5)
+    assert sum(plain) / len(plain) == pytest.approx(29.5, abs=1.0)  # unweighted: every day equally likely
+
+
+def test_recency_needs_ages_and_reports_its_strength():
+    s = _s(iterations=200, delivery_uncertainty=False, block_days=7, recency_half_life=14)
+    hist = [float(i % 5) for i in range(60)]
+    with pytest.raises(ValueError, match="age"):
+        _sim(hist=hist, settings=s)
+    res = _sim(hist=hist, settings=s, ages=list(range(59, -1, -1)))
+    assert res["recency"]["half_life_days"] == 14 and res["recency"]["start_positions"] == 54
+    assert res["recency"]["effective_start_positions"] < 54
+    assert _sim(hist=hist, settings=_s(iterations=200))["recency"] is None
+
+
+def test_recency_raises_risk_on_rising_demand():
+    hist = [5.0 + i / 6 for i in range(90)]  # 5/day rising to ~20/day
+    ages = list(range(89, -1, -1))
+    kw = {"opening": 200.0, "horizon": 14, "hist": hist, "base_demand": [12.5] * 14}
+    plain = _sim(**kw, settings=_s(iterations=500, delivery_uncertainty=False, block_days=7))
+    recent = _sim(
+        **kw, settings=_s(iterations=500, delivery_uncertainty=False, block_days=7, recency_half_life=14), ages=ages
+    )
+    assert recent["probability_within_horizon"] > plain["probability_within_horizon"] + 0.3
+
+
+def test_backtest_prefers_recency_weighting_when_demand_shifts():
+    r = random.Random(1)
+    vals = [float(max(0, round(r.gauss(6 if i < 200 else 14, 3)))) for i in range(300)]  # a step change in level
+    kw = {
+        "horizon": 14,
+        "cover_days": [7.0, 14.0, 21.0],
+        "iterations": 200,
+        "seed": 1,
+        "block_days": 7,
+        "min_history_days": 90,
+        "step_days": 7,
+        "max_origins": 26,
+    }
+    plain = mc.backtest(_hist(vals), **kw)
+    recent = mc.backtest(_hist(vals), **kw, recency_half_life=14)
+    assert recent["recency_half_life_days"] == 14 and plain["recency_half_life_days"] is None
+    assert recent["brier_score"] < plain["brier_score"] - 0.05

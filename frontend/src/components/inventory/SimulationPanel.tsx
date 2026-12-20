@@ -115,8 +115,24 @@ function TimingChart({ hist, horizon, iterations }: { hist: { day: number; count
   );
 }
 
-function BacktestBlock({ productId, facilityId, horizon }: { productId: number; facilityId: number; horizon: number }) {
-  const [res, setRes] = useState<Backtest>();
+function Reliability({ res, label }: { res: Backtest; label: string }) {
+  return (
+    <table className="tbl">
+      <caption className="text-left text-xs text-(--color-muted)">Reliability, {label}: simulated probability against observed frequency</caption>
+      <thead><tr><th>Simulated probability</th><th className="num">Cases</th><th className="num">Mean simulated</th><th className="num">Observed</th></tr></thead>
+      <tbody>
+        {(res.reliability ?? []).map((b) => (
+          <tr key={b.from}><td>{pct(b.from)}–{pct(b.to)}</td><td className="num">{b.cases}</td><td className="num">{pct(b.mean_probability)}</td><td className="num">{pct(b.observed_frequency)}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Backtests the demand model on the item's own history: once unweighted, once with recency weighting, so the user can
+ * see which demand assumption has scored better on this item. */
+function BacktestBlock({ productId, facilityId, horizon, halfLife }: { productId: number; facilityId: number; horizon: number; halfLife: number }) {
+  const [res, setRes] = useState<{ plain: Backtest; recent: Backtest }>();
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
   const h = Math.min(30, Math.max(7, horizon));
@@ -124,35 +140,49 @@ function BacktestBlock({ productId, facilityId, horizon }: { productId: number; 
     setBusy(true);
     setErr(undefined);
     try {
-      setRes(await inventoryApi.backtest({ product_id: productId, facility_id: facilityId, horizon_days: h, iterations: 300 }));
+      const base = { product_id: productId, facility_id: facilityId, horizon_days: h, iterations: 300 };
+      const plain = await inventoryApi.backtest(base);
+      const recent = await inventoryApi.backtest({ ...base, recency_half_life_days: halfLife });
+      setRes({ plain, recent });
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Unexpected error.");
     } finally {
       setBusy(false);
     }
   };
+  const p = res?.plain;
+  const r = res?.recent;
+  const better = p?.brier_score != null && r?.brier_score != null ? (r.brier_score < p.brier_score - 0.005 ? "recent" : p.brier_score < r.brier_score - 0.005 ? "plain" : "similar") : null;
   return (
     <div className="space-y-1">
       <h4 className="m-0 text-sm">Backtest on this item's history</h4>
-      <p className="m-0 text-xs text-(--color-muted)">Replays recorded demand from past dates, using only what was known at each date, and scores the simulated probability of a stockout within {h} days. Tests the demand model only (no receipts).</p>
+      <p className="m-0 text-xs text-(--color-muted)">Replays recorded demand from past dates, using only what was known at each date, and scores the simulated probability of a stockout within {h} days, with all history weighted equally and with recent history weighted more (half-life {halfLife} days). Tests the demand model only (no receipts).</p>
       <button type="button" className="btn" disabled={busy} onClick={() => void run()}>{busy ? "Running backtest…" : "Run backtest"}</button>
       {err ? <p role="alert" className="m-0 text-xs text-(--color-danger)">{err}</p> : null}
-      {res && res.status !== "OK" ? <p className="m-0 text-xs">Not enough history: {res.note ?? "too few covered days"} ({res.covered_days} covered days).</p> : null}
-      {res && res.status === "OK" ? (
+      {p && p.status !== "OK" ? <p className="m-0 text-xs">Not enough history: {p.note ?? "too few covered days"} ({p.covered_days} covered days).</p> : null}
+      {p && r && p.status === "OK" && r.status === "OK" ? (
         <div className="space-y-1 text-xs" data-testid="backtest-result">
           <p className="m-0">
-            <strong>Validation: {res.validation === "SYNTHETIC" ? "synthetic data" : "recorded data"}</strong> · {res.cases} cases from {res.origins} origins · Brier score {num(res.brier_score)} (deterministic projection at the same origins: {num(res.brier_score_deterministic)}; lower is better) · stockouts occurred in {pct(res.base_rate)} of cases
+            <strong>Validation: {p.validation === "SYNTHETIC" ? "synthetic data" : "recorded data"}</strong> · {p.cases} cases from {p.origins} origins · stockouts occurred in {pct(p.base_rate)} of cases
           </p>
           <table className="tbl">
-            <caption className="sr-only">Reliability: simulated probability against observed frequency</caption>
-            <thead><tr><th>Simulated probability</th><th className="num">Cases</th><th className="num">Mean simulated</th><th className="num">Observed</th></tr></thead>
+            <caption className="text-left text-xs text-(--color-muted)">Brier score by demand assumption (lower is better)</caption>
+            <thead><tr><th>Demand assumption</th><th className="num">Brier score</th></tr></thead>
             <tbody>
-              {(res.reliability ?? []).map((b) => (
-                <tr key={b.from}><td>{pct(b.from)}–{pct(b.to)}</td><td className="num">{b.cases}</td><td className="num">{pct(b.mean_probability)}</td><td className="num">{pct(b.observed_frequency)}</td></tr>
-              ))}
+              <tr><td>Simulation, all history weighted equally</td><td className="num">{num(p.brier_score)}</td></tr>
+              <tr><td>Simulation, recent history weighted (half-life {halfLife} days)</td><td className="num">{num(r.brier_score)}</td></tr>
+              <tr><td>Deterministic projection (0 or 1)</td><td className="num">{num(p.brier_score_deterministic)}</td></tr>
             </tbody>
           </table>
-          <p className="m-0 text-(--color-muted)">{res.validation_note} {res.note}</p>
+          <p className="m-0">
+            {better === "recent" ? "Weighting recent history scored better on this item: its demand level has likely shifted." : better === "plain" ? "Weighting all history equally scored better on this item." : "The two simulations scored about the same on this item."} A single item's backtest is noisy; cases from neighbouring dates overlap.
+          </p>
+          <details>
+            <summary className="cursor-pointer">Reliability tables</summary>
+            <Reliability res={p} label="all history weighted equally" />
+            <Reliability res={r} label={`recent history weighted (half-life ${halfLife} days)`} />
+          </details>
+          <p className="m-0 text-(--color-muted)">{p.validation_note} {p.note}</p>
         </div>
       ) : null}
     </div>
@@ -165,7 +195,7 @@ export function SimulationPanel({ sim, unit, deterministic, safetyStock, product
       <div className="space-y-1" data-testid="simulation-panel">
         <h4 className="m-0 text-sm">Probabilistic simulation (simulated)</h4>
         <p className="m-0 text-xs">Not available: {sim.reason}</p>
-        {sim.status === "INSUFFICIENT_HISTORY" ? <BacktestBlock productId={productId} facilityId={facilityId} horizon={14} /> : null}
+        {sim.status === "INSUFFICIENT_HISTORY" ? <BacktestBlock productId={productId} facilityId={facilityId} horizon={14} halfLife={sim.settings?.recency_half_life_days ?? 28} /> : null}
       </div>
     );
   }
@@ -255,10 +285,11 @@ export function SimulationPanel({ sim, unit, deterministic, safetyStock, product
           {(sim.assumptions ?? []).map((a) => <li key={a}>{a}</li>)}
           <li>{sim.risk_note}</li>
           <li>{sim.calibration_note}</li>
+          {sim.recency ? <li>Recent history is weighted more: half-life {sim.recency.half_life_days} days, so about {num(sim.recency.effective_start_positions)} of {sim.recency.start_positions} block starting points carry the weight.</li> : <li>All recorded history is weighted equally.</li>}
           {sim.history ? <li>Demand history: {sim.history.covered_days} covered days of {sim.history.kind}, mean {num(sim.history.mean_daily)} {unit}/day ({pct(sim.history.zero_share)} zero days); the deterministic rate is {num(sim.history.deterministic_rate_per_day ?? null)} {unit}/day.</li> : null}
         </ul>
       </details>
-      <BacktestBlock productId={productId} facilityId={facilityId} horizon={horizon} />
+      <BacktestBlock productId={productId} facilityId={facilityId} horizon={horizon} halfLife={sim.settings.recency_half_life_days ?? 28} />
     </div>
   );
 }

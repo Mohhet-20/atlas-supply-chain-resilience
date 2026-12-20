@@ -23,6 +23,7 @@ export function InventoryAnalysesPage() {
   const [iters, setIters] = useState("1000");
   const [seed, setSeed] = useState("1");
   const [histDays, setHistDays] = useState("90");
+  const [halfLife, setHalfLife] = useState("");
   const [varyDemand, setVaryDemand] = useState(true);
   const [varyDelivery, setVaryDelivery] = useState(true);
   const [starting, setStarting] = useState(false);
@@ -37,6 +38,7 @@ export function InventoryAnalysesPage() {
   const it = Number(iters);
   const sd = Number(seed);
   const hd = Number(histDays);
+  const hl = halfLife === "" ? null : Number(halfLife);
   const simProblem = !simOn
     ? null
     : !Number.isInteger(it) || it < 100 || it > 5000
@@ -47,7 +49,9 @@ export function InventoryAnalysesPage() {
           ? "Seed must be a whole number, 0 or more."
           : !Number.isInteger(hd) || hd < 28 || hd > 730
             ? "History must be 28 to 730 days."
-            : null;
+            : hl !== null && (!Number.isInteger(hl) || hl < 7 || hl > 365)
+              ? "Recency half-life must be empty or 7 to 365 days."
+              : null;
 
   const start = async () => {
     setStarting(true);
@@ -56,7 +60,7 @@ export function InventoryAnalysesPage() {
       const a = await inventoryApi.start({ ...(impactId ? { impact_analysis_id: Number(impactId) } : {}), config: {
           horizon_days: h,
           ...(forecastId ? { forecast_run_id: Number(forecastId) } : {}),
-          ...(simOn ? { simulation: { iterations: it, seed: sd, history_days: hd, demand_uncertainty: varyDemand, delivery_uncertainty: varyDelivery } } : {}),
+          ...(simOn ? { simulation: { iterations: it, seed: sd, history_days: hd, ...(hl !== null ? { recency_half_life_days: hl } : {}), demand_uncertainty: varyDemand, delivery_uncertainty: varyDelivery } } : {}),
         },
       });
       nav(`/inventory/analyses/${a.id}`);
@@ -108,6 +112,10 @@ export function InventoryAnalysesPage() {
               <label className="flex flex-col gap-1">
                 <span>Demand history (days)</span>
                 <input className="input w-28" inputMode="numeric" value={histDays} onChange={(e) => setHistDays(e.target.value)} />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span>Weight recent demand: half-life in days (optional)</span>
+                <input className="input w-28" inputMode="numeric" value={halfLife} onChange={(e) => setHalfLife(e.target.value)} />
               </label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={varyDemand} onChange={(e) => setVaryDemand(e.target.checked)} /> Vary demand</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={varyDelivery} onChange={(e) => setVaryDelivery(e.target.checked)} /> Vary receipt timing</label>

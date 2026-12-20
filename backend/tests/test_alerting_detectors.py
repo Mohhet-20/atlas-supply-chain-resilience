@@ -293,3 +293,161 @@ def test_scenario_alerts_are_labelled_hypothetical_from_a_real_impact_analysis(c
         a.severity == "CRITICAL" and a.priority == 3
     )  # severity is the rule's, but a what-if is capped at P3 and says so
     assert any(x["factor"] == "hypothetical_scenario" for x in a.explanation["priority"])
+
+
+# ---------- inventory: simulated stockout probability (real analysis with a simulation) ----------
+
+
+def _sim_analysis(client, **sim):
+    from datetime import datetime, timezone
+
+    from app.inventory import config as icfg
+
+    conf = icfg.InventoryConfig(
+        as_of=datetime.now(timezone.utc), simulation=icfg.SimulationConfig(**({"iterations": 200, "seed": 3} | sim))
+    )
+    return run_baseline(client, conf)
+
+
+def test_stockout_probability_alert_is_labelled_simulated_and_links_the_analysis(client, db):
+    w = world(client)
+    populate(client, w)
+    an = _sim_analysis(client)
+    make_rule(db, "stockout_probability", {"threshold": 0.5}, severity="HIGH")
+    out = S.evaluate(db, "rev", ctx(), NOW)
+    res = out["rules"][0]
+    assert res["outcome"] == "matched" and res["matched"] == 1, res
+    assert (
+        res["no_data"] >= 1 and "Not evaluated" in res["notes"][0]
+    )  # pairs without a projection are no-data, not safe
+    a = live(db)[0]
+    assert a.basis == "predicted" and a.detector == "stockout_probability"
+    assert (
+        a.evidence["analysis_uid"] == an.analysis_uid
+        and a.evidence["method"] == "stk-mc-1"
+        and a.evidence["label"] == "SIMULATED"
+    )
+    assert (
+        a.evidence["probability"] == 1.0 and a.evidence["within_days"] == 60 and a.evidence["median_stockout_day"] == 30
+    )
+    assert "not a calibrated probability" in a.summary and a.condition["unit"] == "probability"
+
+
+def test_stockout_probability_window_and_missing_window(client, db):
+    w = world(client)
+    populate(client, w)
+    _sim_analysis(client)
+    make_rule(db, "stockout_probability", {"threshold": 0.5, "within_days": 14}, name="w14")
+    make_rule(db, "stockout_probability", {"threshold": 0.5, "within_days": 45}, name="w45")
+    out = S.evaluate(db, "rev", ctx(), NOW)
+    w14, w45 = out["rules"]
+    assert w14["outcome"] == "no_match" and w14["evaluated"] >= 1  # every path survives two weeks: P = 0
+    assert w45["outcome"] == "no_data" and any("window of 45 days not computed" in n for n in w45["notes"])
+    assert live(db) == []
+
+
+def test_stockout_probability_needs_a_recent_analysis_with_a_simulation(client, db):
+    w = world(client)
+    populate(client, w)
+    make_rule(db, "stockout_probability", {"threshold": 0.1})
+    db.commit()
+    run_baseline(client)  # no simulation requested
+    out = S.evaluate(db, "rev", ctx(), NOW)
+    assert (
+        out["rules"][0]["outcome"] == "no_data"
+        and "requested a probabilistic simulation" in out["rules"][0]["notes"][0]
+    )
+    db.commit()  # end this session's transaction before another connection writes (SQLite)
+    sim = _sim_analysis(client)
+    run_baseline(client)  # a newer analysis without a simulation does not hide the one with it
+    S.evaluate(db, "rev", ctx(), NOW + M)
+    assert [a.evidence["analysis_uid"] for a in live(db)] == [sim.analysis_uid]
+    out = S.evaluate(db, "rev", ctx(), NOW + 30 * 24 * 60 * M)
+    assert out["rules"][0]["outcome"] == "no_data" and "stale" in out["rules"][0]["notes"][0]
+
+
+# ---------- anomalies (real anomaly detector) ----------
+
+
+def _demand_with_spike(client):
+    from tests import inventory_helpers as inv
+
+    w = world(client)
+    rows = [
+        [inv.code(w, "p1"), inv.code(w, "f1"), "CONSUMPTION", inv.d(i + 1), inv.d(i), 10 + (i % 3), "EA"]
+        for i in range(1, 30)
+    ]
+    rows.append([inv.code(w, "p1"), inv.code(w, "f1"), "CONSUMPTION", inv.d(1), inv.d(0), 95, "EA"])
+    inv.load_demand(client, rows)
+    return w
+
+
+def test_recent_demand_anomaly_raises_an_observed_alert_once(client, db):
+    w = _demand_with_spike(client)
+    make_rule(db, "recent_anomaly", {"series": "demand"}, severity="MEDIUM")
+    make_rule(db, "recent_anomaly", {"series": "demand", "direction": "LOW"}, name="low")
+    out = S.evaluate(db, "rev", ctx(), NOW)
+    high, low = out["rules"]
+    assert high["outcome"] == "matched" and high["matched"] == 1 and low["outcome"] == "no_match"
+    a = live(db)[0]
+    assert a.basis == "observed" and a.entity_id == f"{w['p1']['id']}:{w['f1']['id']}"
+    assert a.evidence["method_version"] == "anom-1" and a.evidence["value"] == 95 and a.evidence["direction"] == "HIGH"
+    assert "not a confirmed disruption" in a.summary
+    out = S.evaluate(db, "rev", ctx(), NOW + 5 * M)
+    assert out["created"] == 0 and len(live(db)) == 1  # the same anomalous period is deduplicated
+
+
+def test_old_anomalies_and_invalid_windows_do_not_alert(client, db):
+    _demand_with_spike(client)
+    make_rule(db, "recent_anomaly", {"series": "demand", "recent_days": 7})
+    make_rule(db, "recent_anomaly", {"series": "demand", "window": 5, "min_history": 8}, name="bad")
+    out = S.evaluate(db, "rev", ctx(), NOW + 20 * 24 * 60 * M)  # three weeks later the spike is no longer recent
+    recent, bad = out["rules"]
+    assert recent["outcome"] == "no_match" and recent["evaluated"] > 0
+    assert bad["outcome"] == "no_data" and "min_history" in bad["notes"][0]
+    assert live(db) == []
+
+
+def test_recent_lead_time_anomaly_names_the_supplier(client, db):
+    from tests import leadtime_helpers as lt
+
+    w, cm, rows = lt.load_world_deliveries(client, n=240, special=False)
+    last = max(lt._dt(r["received_at"]) for r in rows)
+    order = last - timedelta(days=65)
+    slow = dict(rows[0]) | {
+        "delivery_ref": "PO-SLOW", "supplier_code": cm["S1"], "order_at": lt.iso(order),
+        "confirmed_at": lt.iso(order + timedelta(hours=3)), "promised_dispatch_at": None,
+        "dispatched_at": lt.iso(order + timedelta(days=20)), "original_promised_at": lt.iso(order + timedelta(days=11)),
+        "arrived_at": lt.iso(order + timedelta(days=60)), "received_at": lt.iso(order + timedelta(days=60, hours=1)),
+        "observed_at": lt.iso(order + timedelta(days=60, hours=2)),
+    }  # fmt: skip
+    from app.models.delivery import DeliveryImportKind
+
+    lt.do_import(client, DeliveryImportKind.DELIVERIES, lt.csv_bytes([slow]))
+    make_rule(db, "recent_anomaly", {"series": "lead_time", "recent_days": 90})
+    out = S.evaluate(db, "rev", ctx(), last + timedelta(days=1))
+    assert out["rules"][0]["outcome"] == "matched", out
+    a = next(x for x in live(db) if x.evidence["value"] >= 59)
+    assert a.entity_type == "supplier" and a.entity_id == str(w["S1"]["id"]) and "PO-SLOW" in a.summary
+
+
+def test_stockout_probability_auto_resolves_when_a_newer_simulation_clears_it(client, db):
+    from tests import inventory_helpers as inv
+
+    w = world(client)
+    populate(client, w)
+    _sim_analysis(client)
+    make_rule(db, "stockout_probability", {"threshold": 0.5}, auto_resolve=True)
+    S.evaluate(db, "rev", ctx(), NOW)
+    assert [a.status for a in live(db)] == ["open"]
+    db.commit()
+    inv.load_inventory(client, [[inv.code(w, "p1"), inv.code(w, "f1"), inv.iso(0), "EA", 100000, 0, 0, 0, 0, "", ""]])
+    _sim_analysis(client)  # restocked: no simulated path runs out
+    S.evaluate(db, "rev", ctx(), NOW + 5 * M)
+    db.expire_all()
+    assert [a.status for a in live(db)] == ["resolved"]
+
+
+def test_anomaly_rules_cannot_auto_resolve(client, db):
+    with pytest.raises(Exception, match="auto_resolve"):
+        make_rule(db, "recent_anomaly", {"series": "demand"}, auto_resolve=True)

@@ -15,7 +15,7 @@ Five layers, all runnable locally.
 
 ```bash
 # backend (from backend/, venv active)
-python -m pytest -q                      # full suite; ~40 min on a laptop
+python -m pytest -n 8                    # full suite on 8 workers (pytest-xdist); ~5 min on a laptop, ~2 h serially
 python -m pytest tests/test_security_*.py -q
 ruff check . && ruff format --check .
 
@@ -37,6 +37,10 @@ SCREENSHOTS=1 npx playwright test e2e/screenshots.spec.ts      # PowerShell: $en
 ATLAS_API_RATE_LIMIT_PER_MINUTE=0 python scripts/e2e_server.py --port 8766
 python scripts/load_test.py --base-url http://127.0.0.1:8766/api/v1 --out docs/performance/load_test_result.json
 ```
+
+On Windows, start the frontend commands from a path with an upper-case drive letter (`F:\atlas\frontend`, not
+`f:\atlas\frontend`). With a lower-case drive letter, Vitest reports errors from the shared `src/test/setup.ts` that
+have nothing to do with the code under test.
 
 `scripts/e2e_server.py` rebuilds `data/e2e/atlas_e2e.db` from `scripts/demo_world.py` on every run and creates a
 throwaway administrator through the operator CLI. E2E runs are therefore reproducible and never touch another
@@ -64,8 +68,16 @@ Not covered:
 - visual regression;
 - real (non-synthetic) data.
 
-CI is defined in `.github/workflows/ci.yml` (Python 3.10 and 3.11, PostgreSQL 16, browser E2E and accessibility, and
-container builds) but has never run, because there is no remote.
+CI (`.github/workflows/ci.yml`) runs on GitHub Actions for every push to `main` and every pull request:
+
+| Job | What it runs |
+|---|---|
+| backend (Python 3.10, 3.11) | the backend suite, migration drift check, strict config validation, Ruff, Bandit and `pip-audit` |
+| postgres | PostgreSQL 16: migrations up, drift check, down to base, then the backend suite |
+| frontend | ESLint, typecheck, Vitest, production build and `npm audit` |
+| smoke | the real API under staging rules, exercised by `scripts/smoke_test.py` |
+| e2e | Playwright on Chromium, including the axe accessibility scans |
+| containers (`main` only) | `docker build` of the backend and web images and `docker compose config -q`; nothing is started |
 
 ## Latest results (2026-11-03, Windows 11, Python 3.11, PostgreSQL 16.2)
 

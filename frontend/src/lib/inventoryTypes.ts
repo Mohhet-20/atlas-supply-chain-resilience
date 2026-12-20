@@ -171,6 +171,7 @@ export interface SimulationConfig {
   history_days?: number;
   min_history_days?: number;
   block_days?: number;
+  recency_half_life_days?: number | null;
   demand_uncertainty?: boolean;
   delivery_uncertainty?: boolean;
   min_delivery_observations?: number;
@@ -236,6 +237,7 @@ export interface Simulation {
   probability_shortage?: SimProbability;
   probability_below_safety_stock?: SimProbability | null;
   varied?: { demand: boolean; delivery: boolean };
+  recency?: { half_life_days: number; start_positions: number; effective_start_positions: number; note: string } | null;
   decomposition?: { demand_only: number; delivery_only: number; combined: number; dominant: "DEMAND" | "DELIVERY" | "SIMILAR"; note: string } | null;
   deterministic?: { stockout_within_day: number | null; simulated_probability_by_that_day: number | null };
   recommendations?: SimRecommendation[];
@@ -264,6 +266,7 @@ export interface Backtest {
   validation_note: string;
   data_provenance?: string[];
   covered_days: number;
+  recency_half_life_days?: number | null;
 }
 export interface Analysis {
   id: number;

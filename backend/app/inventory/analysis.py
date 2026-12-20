@@ -581,8 +581,9 @@ def _simulation(sc, simx, use, proj, dm, policy, est, unit, as_of_date, forecast
     )
     ss = (proj.get("thresholds") or {}).get("safety_stock")
     settings = mc.SimSettings(iterations=sc.iterations, seed=sc.seed, block_days=sc.block_days, demand_uncertainty=sc.demand_uncertainty, delivery_uncertainty=sc.delivery_uncertainty and dly is not None,
-                              windows=tuple(sc.probability_windows), percentiles=tuple(sc.percentiles), min_stockout_events=sc.min_stockout_events)  # fmt: skip
-    res = mc.simulate(opening=proj["opening"], horizon=horizon, hist=h["values"], base_demand=base_demand, receipts=use, pools=pools, safety_stock=ss, settings=settings, as_of_date=as_of_date, stop=stop)  # fmt: skip
+                              windows=tuple(sc.probability_windows), percentiles=tuple(sc.percentiles), min_stockout_events=sc.min_stockout_events, recency_half_life=sc.recency_half_life_days)  # fmt: skip
+    res = mc.simulate(opening=proj["opening"], horizon=horizon, hist=h["values"], base_demand=base_demand, receipts=use, pools=pools, safety_stock=ss, settings=settings, as_of_date=as_of_date, stop=stop,
+                      ages=[(as_of_date - date.fromisoformat(x)).days for x in h["days"]])  # fmt: skip
     det = proj.get("stockout_within_day")
     by_det = (
         None

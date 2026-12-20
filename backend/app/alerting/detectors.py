@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import func, select
@@ -177,6 +177,142 @@ def stockout_status(db: Session, p: dict[str, Any], now: datetime) -> Result:
                   f"{f.reason}. Confidence {f.confidence.lower()}; input coverage {f.coverage:.0%}. {'Observed from recorded positions.' if observed else 'A projection, not an observed shortage.'}",
                   {"analysis_uid": an.analysis_uid, "as_of": _aware(an.as_of).isoformat() if an.as_of else None, "status": f.status, "confidence": f.confidence, "coverage": f.coverage, "algorithm_version": an.algorithm_version},
                   "/inventory", _aware(an.as_of), confidence=f.confidence, critical=f.status == "current_shortage"))  # fmt: skip
+    return r
+
+
+SIM_SCAN = 20  # newest baseline analyses inspected for one that requested a simulation
+
+
+def stockout_probability(db: Session, p: dict[str, Any], now: datetime) -> Result:
+    """Simulated probability of a stockout (stk-mc-1) from the newest completed baseline analysis that ran a simulation."""
+    r = Result()
+    cands = db.scalars(
+        select(StockoutAnalysis)
+        .where(
+            StockoutAnalysis.kind == "BASELINE", StockoutAnalysis.status.in_((SimStatus.COMPLETED, SimStatus.PARTIAL))
+        )
+        .order_by(StockoutAnalysis.id.desc())
+        .limit(SIM_SCAN)
+    ).all()
+    an = next((a for a in cands if (a.config or {}).get("simulation")), None)
+    if an is None:
+        r.no_data = 1
+        r.notes.append(
+            f"None of the {len(cands)} newest completed baseline analyses requested a probabilistic simulation."
+        )
+        return r
+    age = now - (_aware(an.finished_at or an.as_of) or now)
+    if age > timedelta(days=p["max_age_days"]):
+        r.no_data = 1
+        r.notes.append(f"The latest analysis with a simulation, {an.analysis_uid}, is {age.days} day(s) old (limit {p['max_age_days']}); stale results do not raise alerts.")  # fmt: skip
+        return r
+    thr, cv, w = p["threshold"], p.get("critical_value"), p.get("within_days")
+    rows = db.scalars(select(StockoutFinding).where(StockoutFinding.analysis_id == an.id).order_by(StockoutFinding.id).limit(LIMITS["matches_per_rule"] * 20)).all()  # fmt: skip
+    why: Counter[str] = Counter()
+    for f in rows:
+        sim = f.simulation or {}
+        if sim.get("status") != "OK":
+            r.no_data += 1
+            why[f"simulation {str(sim.get('status') or 'missing').lower()}"] += 1
+            continue
+        horizon = sim["horizon_days"]
+        key = str(horizon if w is None else w)
+        blk = (sim.get("probability_by_window") or {}).get(key)
+        if blk is None:
+            r.no_data += 1
+            why[f"window of {w} days not computed"] += 1
+            continue
+        r.evaluated += 1
+        r.entities.add(("product_facility", f"{f.product_id}:{f.facility_id}"))
+        prob = blk["probability"]
+        if prob < thr:
+            continue
+        if len(r.matches) >= LIMITS["matches_per_rule"]:
+            r.truncated = True
+            continue
+        med = next((x for x in sim.get("timing_percentiles") or [] if x["q"] == 0.5), None)
+        when_txt = (
+            f" Median simulated stockout day {med['day']} ({med['date']})." if med and med["status"] == "OK" else ""
+        )
+        r.matches.append(
+            Match("product_facility", f"{f.product_id}:{f.facility_id}", f"{f.product_name} at {f.facility_name}", "stockout_probability", round(prob, 4), "probability", "gte", thr,
+                  "predicted", f"Simulated stockout risk {prob:.0%} within {key} days: {f.product_name} at {f.facility_name}",
+                  f"{blk['count']} of {blk['iterations']} simulated paths ran out of stock within {key} days (simulation error ±{1.96 * blk['standard_error']:.1%}).{when_txt} Simulated from resampled demand and delivery history; not a calibrated probability.",
+                  {"analysis_uid": an.analysis_uid, "as_of": _aware(an.as_of).isoformat() if an.as_of else None, "method": sim.get("method"), "label": sim.get("label"),
+                   "within_days": int(key), "probability": prob, "count": blk["count"], "iterations": blk["iterations"], "standard_error": blk["standard_error"],
+                   "risk_class": sim.get("risk_class"), "median_stockout_day": med["day"] if med and med["status"] == "OK" else None,
+                   "deterministic_stockout_day": (sim.get("deterministic") or {}).get("stockout_within_day"), "seed": (sim.get("settings") or {}).get("seed"),
+                   "calibration_note": sim.get("calibration_note")},
+                  f"/inventory/analyses/{an.id}", _aware(an.as_of), dims=f"w{key}", critical=cv is not None and prob >= cv))  # fmt: skip
+    if why:
+        r.notes.append("Not evaluated: " + ", ".join(f"{n} {k}" for k, n in sorted(why.items())) + ".")
+    return r
+
+
+ANOMALY_MAX_RECORDS = {"demand": 50_000, "lead_time": 20_000}
+
+
+def recent_anomaly(db: Session, p: dict[str, Any], now: datetime) -> Result:
+    """Values the anomaly detector flags whose period ended (demand) or delivery completed (lead time) recently."""
+    from app.anomaly import service as an_svc
+    from app.anomaly.detect import Params
+    from app.core.errors import DomainValidationError
+
+    r = Result()
+    try:
+        params = Params(p["window"], p["min_history"], p["threshold"])
+    except ValueError as exc:
+        r.no_data = 1
+        r.notes.append(str(exc))
+        return r
+    kind, cut = p["series"], now - timedelta(days=p["recent_days"])
+    try:
+        if kind == "demand":
+            rep = an_svc.demand_anomalies(
+                db,
+                params=params,
+                product_id=None,
+                facility_id=None,
+                max_records=ANOMALY_MAX_RECORDS[kind],
+                limit=100_000,
+            )
+        else:
+            rep = an_svc.lead_time_anomalies(db, as_of=now, params=params, group_by="supplier", supplier_id=None, product_id=None, max_records=ANOMALY_MAX_RECORDS[kind], limit=100_000)  # fmt: skip
+    except DomainValidationError as exc:
+        r.no_data = 1
+        r.notes.append(f"Not evaluated: {exc}")
+        return r
+    sm = rep["summary"]
+    r.evaluated = sm["values_scored"]
+    for a in rep["anomalies"]:
+        if p["direction"] != "ANY" and a["direction"] != p["direction"]:
+            continue
+        if kind == "demand":
+            at = datetime.combine(date.fromisoformat(a["period_end"]), datetime.min.time(), tzinfo=timezone.utc)
+            eid, etype = f"{a['product_id']}:{a['facility_id']}", "product_facility"
+            label = f"{a['product_name']} at {a['facility_name']}"
+            what = f"{a['kind'].lower()} of {a['value']:g} {a['unit']} for {a['period_start']} to {a['period_end']}"
+            dims, link = f"{a['kind']}:{a['period_start']}", "/anomalies"
+        else:
+            at = _aware(datetime.fromisoformat(a["completed_at"])) if a.get("completed_at") else None
+            eid, etype = str(a["supplier_id"]), "supplier"
+            label = a.get("supplier_name") or f"supplier {a['supplier_id']}"
+            what = f"lead time of {a['value']:g} days on order {a['delivery_ref']}"
+            dims, link = f"ref:{a['delivery_ref']}", "/anomalies"
+        if at is None or at < cut or at > now:
+            continue
+        if len(r.matches) >= LIMITS["matches_per_rule"]:
+            r.truncated = True
+            continue
+        r.matches.append(
+            Match(etype, eid, label, f"{kind}_anomaly", a["z"], "robust z", "gte", p["threshold"], "observed",
+                  f"Unusual {'demand' if kind == 'demand' else 'lead time'}: {label}",
+                  f"Recorded {what} is {a['direction'].lower()} against its own earlier values (robust z {a['z'] if a['z'] is not None else 'n/a'}, baseline median {a['baseline_median']}). Unusual is a prompt to look, not a confirmed disruption.",
+                  {"method_version": rep["method_version"], "params": rep["params"], "value": a["value"], "z": a["z"], "direction": a["direction"],
+                   "baseline_median": a["baseline_median"], "scale_method": a["scale_method"], "history_size": a["history_size"], "intermittent": a["intermittent"]},
+                  link, at, dims=dims))  # fmt: skip
+    if r.evaluated == 0:
+        r.notes.append("No series had enough history to score.")
     return r
 
 
@@ -432,7 +568,8 @@ def forecast_monitoring(db: Session, p: dict[str, Any], now: datetime) -> Result
 
 
 PULL = {
-    "supplier_risk_score": supplier_risk_score, "stockout_status": stockout_status, "delivery_late_risk": delivery_late_risk,
+    "supplier_risk_score": supplier_risk_score, "stockout_status": stockout_status, "stockout_probability": stockout_probability,
+    "recent_anomaly": recent_anomaly, "delivery_late_risk": delivery_late_risk,
     "scenario_impact": scenario_impact, "source_ingest_failures": source_ingest_failures, "source_stale": source_stale,
     "run_outcome": run_outcome, "forecast_monitoring": forecast_monitoring,
 }  # fmt: skip

@@ -49,7 +49,7 @@ export const inventoryApi = {
   summary: (id: number, s?: AbortSignal) => get<K.SummaryResponse>(`/analyses/${id}/summary`, undefined, s),
   findings: (id: number, f: K.FindingFilters, s?: AbortSignal) => get<K.Page<K.Finding>>(`/analyses/${id}/findings`, { ...f }, s),
   finding: (id: number, fid: number, s?: AbortSignal) => get<K.FindingDetail>(`/analyses/${id}/findings/${fid}`, undefined, s),
-  backtest: (p: { product_id: number; facility_id: number; horizon_days?: number; iterations?: number }, s?: AbortSignal) =>
+  backtest: (p: { product_id: number; facility_id: number; horizon_days?: number; iterations?: number; recency_half_life_days?: number }, s?: AbortSignal) =>
     get<K.Backtest>("/demand/stockout-backtest", { ...p }, s),
   compare: (baselineId: number, scenarioId: number, limit: number, offset: number, s?: AbortSignal) =>
     get<K.Comparison>("/analyses/compare", { baseline_id: baselineId, scenario_id: scenarioId, limit, offset }, s),

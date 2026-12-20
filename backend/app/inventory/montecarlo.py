@@ -18,6 +18,7 @@ Simulated probabilities are model outputs. They are not calibrated unless a back
 
 from __future__ import annotations
 
+import bisect
 import math
 import random
 from array import array
@@ -105,15 +106,39 @@ def daily_history(
     return out
 
 
-def block_bootstrap(rng: random.Random, hist: Sequence[float], horizon: int, block: int) -> list[float]:
-    """Circular block bootstrap: concatenate blocks of ``block`` consecutive days, each starting at a uniform position."""
+def block_bootstrap(
+    rng: random.Random, hist: Sequence[float], horizon: int, block: int, cum: Sequence[float] | None = None
+) -> list[float]:
+    """Block bootstrap: concatenate blocks of ``block`` consecutive days.
+
+    Without ``cum`` (the default) each block starts at a uniform position and wraps around the end (circular).
+    With ``cum`` (cumulative start weights from ``recency_weights``) the start is drawn in proportion to its weight and
+    blocks do not wrap, so a recent block is never completed with the oldest days."""
     n = len(hist)
     block = max(1, min(block, n))
     out: list[float] = []
     while len(out) < horizon:
-        s = rng.randrange(n)
-        out.extend(hist[(s + i) % n] for i in range(min(block, horizon - len(out))))
+        if cum is None:
+            s = rng.randrange(n)
+            out.extend(hist[(s + i) % n] for i in range(min(block, horizon - len(out))))
+        else:
+            s = min(bisect.bisect_right(cum, rng.random() * cum[-1]), len(cum) - 1)
+            out.extend(hist[s + i] for i in range(min(block, horizon - len(out))))
     return out
+
+
+def recency_weights(ages: Sequence[int], block: int, half_life: float) -> tuple[list[float], float]:
+    """Cumulative weights for the non-wrapping block starts 0..n-block, each weighted 0.5 ** (age of the block's newest
+    day / half_life), and the effective number of start positions, (sum w)^2 / sum w^2, which says how much history
+    the weighting still uses."""
+    n = len(ages)
+    block = max(1, min(block, n))
+    w = [0.5 ** (ages[s + block - 1] / half_life) for s in range(n - block + 1)]
+    cum, t = [], 0.0
+    for x in w:
+        t += x
+        cum.append(t)
+    return cum, (t * t) / sum(x * x for x in w)
 
 
 # ------------------------------------------------------------------------------------------------ delivery delays
@@ -205,6 +230,7 @@ class SimSettings:
     windows: tuple[int, ...] = (7, 14, 30)
     percentiles: tuple[float, ...] = (0.1, 0.25, 0.5, 0.75, 0.9)
     min_stockout_events: int = 20
+    recency_half_life: float | None = None  # None: every block start equally likely (circular bootstrap)
 
 
 def _rngs(seed: int, r: int) -> tuple[random.Random, random.Random]:
@@ -241,7 +267,7 @@ def timing_percentiles(times: Sequence[int | None], qs: Sequence[float], *, min_
 
 def _variant(opening: float, horizon: int, hist: Sequence[float], base_demand: Sequence[float], receipts: Sequence[dict[str, Any]], pools: Sequence[DelayPool],
              ss: float | None, s: SimSettings, *, vary_demand: bool, vary_delivery: bool, keep_bands: bool,
-             stop: Callable[[], None] | None = None) -> dict[str, Any]:  # fmt: skip
+             stop: Callable[[], None] | None = None, cum: Sequence[float] | None = None) -> dict[str, Any]:  # fmt: skip
     cols = [array("d") for _ in range(horizon + 1)] if keep_bands else None
     times: list[int | None] = []
     ss_hits = 0
@@ -253,7 +279,7 @@ def _variant(opening: float, horizon: int, hist: Sequence[float], base_demand: S
         if stop and r % 200 == 0:
             stop()
         drng, lrng = _rngs(s.seed, r)
-        dem = block_bootstrap(drng, hist, horizon, s.block_days) if vary_demand else base_demand
+        dem = block_bootstrap(drng, hist, horizon, s.block_days, cum) if vary_demand else base_demand
         if vary_delivery:
             shifts = [p.delays[lrng.randrange(len(p.delays))] if p.delays else 0 for p in pools]
             by_day = _receipts_by_day(receipts, shifts, horizon)
@@ -289,15 +315,23 @@ def _dist(vals: list[float]) -> dict[str, Any]:
 
 def simulate(*, opening: float, horizon: int, hist: Sequence[float], base_demand: Sequence[float], receipts: Sequence[dict[str, Any]],
              pools: Sequence[DelayPool], safety_stock: float | None, settings: SimSettings, as_of_date: date,
-             stop: Callable[[], None] | None = None) -> dict[str, Any]:  # fmt: skip
+             stop: Callable[[], None] | None = None, ages: Sequence[int] | None = None) -> dict[str, Any]:  # fmt: skip
     """Run the main simulation (every enabled source of variation) and, when both sources are enabled, the two
-    one-source variants with the same draws. ``base_demand`` is the deterministic projection's demand series."""
+    one-source variants with the same draws. ``base_demand`` is the deterministic projection's demand series.
+    ``ages`` (days before the analysis date of each history value) is needed only for recency weighting."""
     s = settings
     if len(base_demand) != horizon:
         raise ValueError("base_demand must have one value per horizon day")
     vary_d = s.demand_uncertainty and bool(hist)
     vary_l = s.delivery_uncertainty and any(p.delays for p in pools)
-    main = _variant(opening, horizon, hist, base_demand, receipts, pools, safety_stock, s, vary_demand=vary_d, vary_delivery=vary_l, keep_bands=True, stop=stop)  # fmt: skip
+    cum, recency = None, None
+    if vary_d and s.recency_half_life is not None:
+        if ages is None or len(ages) != len(hist):
+            raise ValueError("recency weighting needs the age of every history value")
+        cum, eff = recency_weights(ages, s.block_days, s.recency_half_life)
+        recency = {"half_life_days": s.recency_half_life, "start_positions": len(cum), "effective_start_positions": r6(eff),
+                   "note": "Block starts are weighted by the age of the block's newest day (the weight halves every half-life). The effective count says how much of the history still carries weight."}  # fmt: skip
+    main = _variant(opening, horizon, hist, base_demand, receipts, pools, safety_stock, s, vary_demand=vary_d, vary_delivery=vary_l, keep_bands=True, stop=stop, cum=cum)  # fmt: skip
     n = s.iterations
     times = main["times"]
     windows = sorted({w for w in s.windows if w <= horizon} | {horizon})
@@ -322,10 +356,10 @@ def simulate(*, opening: float, horizon: int, hist: Sequence[float], base_demand
         "inventory_bands": bands, "ending_inventory": _dist(main["ends"]), "minimum_inventory": _dist(main["mins"]),
         "expected_shortage": r6(sum(main["unmet"]) / n), "probability_shortage": _p(sum(1 for u in main["unmet"] if u > EPS), n),
         "probability_below_safety_stock": _p(main["ss_hits"], n) if safety_stock is not None else None,
-        "varied": {"demand": vary_d, "delivery": vary_l},
+        "varied": {"demand": vary_d, "delivery": vary_l}, "recency": recency,
     }  # fmt: skip
     if vary_d and vary_l:
-        dem_only = _variant(opening, horizon, hist, base_demand, receipts, pools, safety_stock, s, vary_demand=True, vary_delivery=False, keep_bands=False, stop=stop)  # fmt: skip
+        dem_only = _variant(opening, horizon, hist, base_demand, receipts, pools, safety_stock, s, vary_demand=True, vary_delivery=False, keep_bands=False, stop=stop, cum=cum)  # fmt: skip
         del_only = _variant(opening, horizon, hist, base_demand, receipts, pools, safety_stock, s, vary_demand=False, vary_delivery=True, keep_bands=False, stop=stop)  # fmt: skip
         pd_ = sum(1 for t in dem_only["times"] if t is not None) / n
         pl_ = sum(1 for t in del_only["times"] if t is not None) / n
@@ -417,7 +451,7 @@ def explain(sim: dict[str, Any], *, horizon: int, det_day: int | None, iteration
 
 
 def backtest(hist: dict[str, Any], *, horizon: int, cover_days: Sequence[float], iterations: int, seed: int, block_days: int,
-             min_history_days: int, step_days: int, max_origins: int) -> dict[str, Any]:  # fmt: skip
+             min_history_days: int, step_days: int, max_origins: int, recency_half_life: float | None = None) -> dict[str, Any]:  # fmt: skip
     """Rolling-origin backtest of the demand model only. At each origin the simulation sees only covered days before
     the origin; the realised demand of the next ``horizon`` days (which must all be covered) is then replayed from the
     same opening stock. Opening stock is ``cover_days`` x the mean daily demand known at the origin; there are no
@@ -439,7 +473,12 @@ def backtest(hist: dict[str, Any], *, horizon: int, cover_days: Sequence[float],
             last = i
     origins = origins[-max_origins:]
     s = SimSettings(
-        iterations=iterations, seed=seed, block_days=block_days, demand_uncertainty=True, delivery_uncertainty=False
+        iterations=iterations,
+        seed=seed,
+        block_days=block_days,
+        demand_uncertainty=True,
+        delivery_uncertainty=False,
+        recency_half_life=recency_half_life,
     )
     cases = []
     for i in origins:
@@ -450,12 +489,13 @@ def backtest(hist: dict[str, Any], *, horizon: int, cover_days: Sequence[float],
         future = vals[i : i + horizon]
         for c in cover_days:
             opening = c * mean
-            sim = simulate(opening=opening, horizon=horizon, hist=past, base_demand=[mean] * horizon, receipts=[], pools=[], safety_stock=None, settings=s, as_of_date=days[i])  # fmt: skip
+            ages = [(days[i] - d).days for d in days[:i]] if recency_half_life is not None else None
+            sim = simulate(opening=opening, horizon=horizon, hist=past, base_demand=[mean] * horizon, receipts=[], pools=[], safety_stock=None, settings=s, as_of_date=days[i], ages=ages)  # fmt: skip
             actual = project_series(opening, list(future), [], {})["stockout_within_day"] is not None
             det = project_series(opening, [mean] * horizon, [], {})["stockout_within_day"] is not None
             cases.append({"origin": days[i].isoformat(), "cover_days": c, "probability": sim["probability_within_horizon"], "deterministic": det, "outcome": actual})  # fmt: skip
     res: dict[str, Any] = {"method": METHOD_VERSION, "scope": "demand model only; no receipts", "horizon_days": horizon, "origins": len({c["origin"] for c in cases}),
-                           "cases": len(cases), "cover_days": list(cover_days), "iterations": iterations, "seed": seed}  # fmt: skip
+                           "cases": len(cases), "cover_days": list(cover_days), "iterations": iterations, "seed": seed, "recency_half_life_days": recency_half_life}  # fmt: skip
     if not cases:
         res.update(
             status="INSUFFICIENT_HISTORY",

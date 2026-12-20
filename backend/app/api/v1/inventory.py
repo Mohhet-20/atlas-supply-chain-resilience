@@ -480,6 +480,7 @@ def stockout_backtest(
     block_days: Annotated[int, Query(ge=1, le=28)] = 7, min_history_days: Annotated[int, Query(ge=14, le=365)] = 28,
     step_days: Annotated[int, Query(ge=1, le=90)] = 7, max_origins: Annotated[int, Query(ge=1, le=26)] = 20,
     basis: Literal["AUTO", "CONSUMPTION", "DEMAND", "SALES"] = "AUTO", as_of: datetime | None = None,
+    recency_half_life_days: Annotated[int | None, Query(ge=7, le=365)] = None,
 ) -> dict[str, Any]:  # fmt: skip
     """Tests the demand part of the simulation only (no receipts). Every origin sees only demand periods that ended
     before it. Opening stock is set to several multiples of the horizon's expected demand so that both outcomes occur."""
@@ -497,7 +498,7 @@ def stockout_backtest(
     if hist["status"] == "conflicting_observations":
         raise DomainValidationError("Demand periods of the same kind overlap, so daily demand cannot be rebuilt.")
     covers = [round(horizon_days * m, 6) for m in (0.5, 0.75, 1.0, 1.25, 1.5)]
-    out = mc.backtest(hist, horizon=horizon_days, cover_days=covers, iterations=iterations, seed=seed, block_days=block_days, min_history_days=min_history_days, step_days=step_days, max_origins=max_origins)  # fmt: skip
+    out = mc.backtest(hist, horizon=horizon_days, cover_days=covers, iterations=iterations, seed=seed, block_days=block_days, min_history_days=min_history_days, step_days=step_days, max_origins=max_origins, recency_half_life=recency_half_life_days)  # fmt: skip
     used = set(hist["observation_ids"])
     prov = sorted({d.provenance.value for d in rows if d.id in used})
     synthetic = any(

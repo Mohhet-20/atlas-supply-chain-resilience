@@ -12,7 +12,7 @@ afterEach(() => {
   tokenStore.clear();
 });
 
-const settings = { iterations: 400, seed: 5, history_days: 90, min_history_days: 28, block_days: 7, demand_uncertainty: true, delivery_uncertainty: true, min_delivery_observations: 8, probability_windows: [7, 14, 30], percentiles: [0.1, 0.25, 0.5, 0.75, 0.9], min_stockout_events: 20, alert_probability: 0.2 };
+const settings = { iterations: 400, seed: 5, history_days: 90, min_history_days: 28, block_days: 7, recency_half_life_days: null, demand_uncertainty: true, delivery_uncertainty: true, min_delivery_observations: 8, probability_windows: [7, 14, 30], percentiles: [0.1, 0.25, 0.5, 0.75, 0.9], min_stockout_events: 20, alert_probability: 0.2 };
 const bands = Array.from({ length: 31 }, (_, d) => ({ day: d, p10: Math.max(0, 100 - 12 * d), p50: Math.max(0, 100 - 10 * d), p90: Math.max(0, 100 - 8 * d), mean: Math.max(0, 100 - 10 * d) }));
 
 const sim: Simulation = {
@@ -99,10 +99,14 @@ describe("simulation panel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Run backtest" }));
     const res = await screen.findByTestId("backtest-result");
     expect(res.textContent).toMatch(/Validation: synthetic data/);
-    expect(res.textContent).toMatch(/Brier score 0.12 \(deterministic projection at the same origins: 0.3/);
-    const url = new URL(String(fetchSpy.mock.calls[0]?.[0]));
-    expect(url.pathname).toBe("/api/v1/inventory/demand/stockout-backtest");
-    expect(url.searchParams.get("product_id")).toBe("1");
-    expect(url.searchParams.get("horizon_days")).toBe("30");
+    expect(res.textContent).toMatch(/all history weighted equally0.12/);
+    expect(res.textContent).toMatch(/Deterministic projection \(0 or 1\)0.3/);
+    expect(res.textContent).toMatch(/scored about the same on this item/);
+    const urls = fetchSpy.mock.calls.map((c) => new URL(String(c[0])));
+    expect(urls.map((u) => u.pathname)).toEqual(["/api/v1/inventory/demand/stockout-backtest", "/api/v1/inventory/demand/stockout-backtest"]);
+    expect(urls[0]?.searchParams.get("product_id")).toBe("1");
+    expect(urls[0]?.searchParams.get("horizon_days")).toBe("30");
+    expect(urls[0]?.searchParams.get("recency_half_life_days")).toBeNull();
+    expect(urls[1]?.searchParams.get("recency_half_life_days")).toBe("28");
   });
 });

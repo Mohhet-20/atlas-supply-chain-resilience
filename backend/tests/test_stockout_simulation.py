@@ -284,3 +284,26 @@ def test_simulation_heartbeat_is_throttled():
         stop()
     assert calls == []  # well under a second: no database round-trip
     assert analysis._throttled(None) is None
+
+
+def test_recency_weighting_through_the_analysis(client):
+    w = world(client)
+    populate(client, w)
+    a = run_baseline(client, _conf(_sim(recency_half_life_days=14)))
+    s = _p1f1(client, w, a).simulation
+    assert (
+        s["status"] == "OK" and s["recency"]["half_life_days"] == 14 and s["settings"]["recency_half_life_days"] == 14
+    )
+    assert (
+        0 < s["recency"]["effective_start_positions"] < s["recency"]["start_positions"] == 24
+    )  # 30 covered days, 7-day blocks
+    off = icfg.InventoryConfig(as_of=a.as_of, simulation=_sim())
+    raw = off.model_dump(mode="json")
+    raw["simulation"].pop("recency_half_life_days")
+    import hashlib
+    import json
+
+    expected = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    assert icfg.config_hash(off) == expected  # simulations without weighting keep their earlier hash
+    with pytest.raises(ValidationError):
+        icfg.SimulationConfig(recency_half_life_days=3)

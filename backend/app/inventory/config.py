@@ -44,6 +44,9 @@ class SimulationConfig(BaseModel):
     history_days: int = Field(default=90, ge=28, le=730)  # demand history resampled (periods wholly before as-of)
     min_history_days: int = Field(default=28, ge=14, le=365)  # covered days needed to simulate demand
     block_days: int = Field(default=7, ge=1, le=28)
+    recency_half_life_days: int | None = Field(
+        default=None, ge=7, le=365
+    )  # weight recent demand blocks; off by default
     demand_uncertainty: bool = True
     delivery_uncertainty: bool = True
     delivery_history_days: int = Field(default=365, ge=30, le=1095)
@@ -136,5 +139,7 @@ def config_hash(conf: InventoryConfig) -> str:
     d = conf.model_dump(mode="json")
     if d.get("simulation") is None:
         d.pop("simulation", None)  # analyses without simulation keep the hash they had before the option existed
+    elif d["simulation"].get("recency_half_life_days") is None:
+        d["simulation"].pop("recency_half_life_days", None)  # likewise for simulations without recency weighting
     raw = json.dumps(d, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode()).hexdigest()

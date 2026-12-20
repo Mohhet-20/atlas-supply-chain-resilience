@@ -64,7 +64,13 @@ from app.models.alerting import (
 )
 
 log = logging.getLogger("atlas.alerting")
-AUTO_RESOLVABLE = ("supplier_risk_score", "stockout_status", "source_stale", "source_ingest_failures")
+AUTO_RESOLVABLE = (
+    "supplier_risk_score",
+    "stockout_status",
+    "stockout_probability",
+    "source_stale",
+    "source_ingest_failures",
+)
 ROLE_NAMES = ("viewer", "editor", "reviewer", "admin")
 
 
