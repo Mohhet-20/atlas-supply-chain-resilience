@@ -1,1 +1,1 @@
-"""Demand forecasting & time-series intelligence (``fc-1``). Pure-Python (stdlib only) statistical core."""
+"""Demand forecasting & time-series intelligence (``fc-2``). Pure-Python (stdlib only) statistical core."""

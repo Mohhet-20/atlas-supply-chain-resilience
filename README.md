@@ -26,7 +26,7 @@ and is labelled as observed, assessed, predicted or simulated.
 | Disruption scenarios | Deterministic what-if simulation of outages, delays and capacity loss |
 | Cascading impact | Which entities a disruption reaches through several tiers, bottlenecks and alternates |
 | Inventory & stockout | Inventory position, days of cover, projected stockouts (missing data is never treated as zero), optional probabilistic simulation of stockout risk and timing from recorded demand and delivery history |
-| Demand forecasting | Naive, seasonal, Holt-Winters, ARIMA-like and Croston models, chosen by rolling-origin validation |
+| Demand forecasting | Naive, seasonal, Holt-Winters, ARIMA-like, Croston (SBA) and TSB models, chosen by rolling-origin validation |
 | Lead time & delivery risk | Ridge lead-time model and logistic late-delivery risk with leakage-safe evaluation |
 | Anomalies | Unusual lead times and demand periods, scored causally against each series' own history (robust z-score) |
 | Model governance | Model registry, metrics, leakage checks, coefficients and permutation importance |
@@ -142,7 +142,7 @@ A good path through the app:
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q                 # about 1,600 tests; add -n 8 with pytest-xdist
+cd backend && python -m pytest -n 8                # about 2,100 tests, in parallel (pytest-xdist)
 cd frontend && npm test                           # unit tests
 cd frontend && npx playwright test                # browser tests and accessibility scans against the real API
 ```
@@ -166,8 +166,8 @@ See [SECURITY.md](SECURITY.md) for reporting and known gaps.
 ## Limitations
 
 - **Data:** all data in the repository is synthetic, and no model has been evaluated on real data.
-- **Containers:** the hosted-demo start path is verified locally in staging mode; the Dockerfiles, Compose files and CI
-  workflow haven't been built or run on a container engine yet.
+- **Containers:** CI builds the backend and web images and validates the Compose files, but never runs them; the only
+  deployment is the hosted demo's image on Render.
 - **No vendor connectors:** there are none for ERP, WMS or TMS systems; the REST connector is generic.
 
 More in [docs/limitations.md](docs/limitations.md).

@@ -1,4 +1,4 @@
-"""Forecast configuration (``fc-1``): versioned, bounded, declarative. No arbitrary code or expressions are accepted."""
+"""Forecast configuration (``fc-2``): versioned, bounded, declarative. No arbitrary code or expressions are accepted."""
 
 from __future__ import annotations
 
@@ -10,12 +10,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-ALGORITHM_VERSION = "fc-1"
+ALGORITHM_VERSION = "fc-2"  # fc-2: TSB added to the candidate set
 FREQUENCIES = ("daily", "weekly")
 PERIOD_DAYS = {"daily": 1, "weekly": 7}
 MODEL_KEYS = (
     "naive", "seasonal_naive", "historical_mean", "moving_average", "ses", "holt_damped", "holt_winters",
-    "arima_like", "croston_sba", "lag_ridge",
+    "arima_like", "croston_sba", "tsb", "lag_ridge",
 )  # fmt: skip
 BASELINE_KEYS = ("naive", "seasonal_naive", "historical_mean")
 DEMAND_KINDS = ("CONSUMPTION", "DEMAND", "SALES")
@@ -42,7 +42,7 @@ class ForecastLimits:
     min_history_periods: int = 14
     max_folds: int = 12
     min_folds_for_selection: int = 3
-    max_candidates: int = 10
+    max_candidates: int = 11
     max_concurrent_runs: int = 4
     max_series_per_run: int = 1
     max_observations: int = 200_000

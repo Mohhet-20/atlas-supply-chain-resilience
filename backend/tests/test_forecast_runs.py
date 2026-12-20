@@ -46,7 +46,7 @@ def test_run_completes_and_persists_everything(client):
     assert len(vals) == 14 and vals[0].period_start == TODAY and vals[-1].period_end == TODAY + timedelta(days=14)
     assert all(v.point >= 0 and v.point_raw is not None for v in vals)
     assert r.selected_model and r.model_version and r.data_snapshot_hash and r.config_hash
-    assert r.reproducibility["algorithm_version"] == "fc-1" and r.reproducibility["numeric_libraries"].startswith(
+    assert r.reproducibility["algorithm_version"] == "fc-2" and r.reproducibility["numeric_libraries"].startswith(
         "none"
     )
     assert r.validation["leakage_controls"] and r.evaluation and r.selection["rationale"]

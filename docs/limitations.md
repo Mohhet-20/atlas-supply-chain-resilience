@@ -8,7 +8,7 @@ What ATLAS does not do, has not validated, or only simulates.
   the UI shows a banner where scores are computed from synthetic evidence. No model has been evaluated on real
   data, so no accuracy, calibration or business-impact claim is made.
 - **Supplier risk is a rule-based indicator** (methodology `rm-1`), not a probability and not machine learning.
-- **Forecasting** uses classical statistical models (naive, seasonal naive, ETS family, ARIMA-like, Croston-type)
+- **Forecasting** uses classical statistical models (naive, seasonal naive, ETS family, ARIMA-like, Croston/SBA and TSB)
   implemented in pure Python, selected by rolling-origin validation. No deep learning.
 - **Lead time / late delivery** uses median and ridge regression, base-rate and logistic models in pure Python.
   SHAP, LIME and causal explanations are not supported.
@@ -16,7 +16,7 @@ What ATLAS does not do, has not validated, or only simulates.
 - **Network vulnerability** is structural: a single point of failure means no *recorded* alternative path; capacity,
   volumes and supply shares are not considered, and its scores are rankings, not probabilities.
 - **Anomaly detection** flags values unusual against the series' own recent history. It has no seasonality adjustment,
-  flags are not persisted or alerted on, and an anomaly is not a disruption.
+  flags are not stored (an alert rule can raise alerts for recent ones), and an anomaly is not a disruption.
 - **Probabilistic stockout simulation** resamples each item's own demand history and its supplier's delivery delays.
   Its probabilities are model estimates and have not been calibrated on real data. The backtest covers demand only,
   and receipt delays are treated as independent of each other and of demand.
@@ -26,7 +26,8 @@ What ATLAS does not do, has not validated, or only simulates.
 
 ## Platform
 
-- **SQLite by default, PostgreSQL 16 tested locally.** The migrations and the backend suite pass on PostgreSQL 16.2
+- **SQLite by default, PostgreSQL 16 tested in CI.** On every push to `main` and every pull request, CI migrates a
+  PostgreSQL 16 database up, checks for drift, migrates it down to base and runs the backend suite on it
   (SQLite-specific tests excepted, see [`testing.md`](testing.md)), but no deployment has run on it. On SQLite there is
   one writer at a time: the load test measured about 22 synchronous risk assessments per second regardless of
   concurrency, and writers that wait longer than the busy timeout get `503` with `Retry-After`
@@ -44,8 +45,9 @@ What ATLAS does not do, has not validated, or only simulates.
 
 ## Verification
 
-- **Never run:** the main backend and frontend Docker images, Compose and the CI workflow. The demo image
-  (`deploy/demo/Dockerfile`) runs the hosted demo on Render's free tier; that is the only deployment.
+- **Built, never run:** CI builds the main backend and frontend Docker images and validates the Compose files on every
+  push to `main`, but never starts a container from them. The demo image (`deploy/demo/Dockerfile`) runs the hosted
+  demo on Render's free tier; that is the only deployment.
 - **Load testing:** one machine with client and server together; no soak test or multi-host test.
 - **Security:** no independent assessment, penetration test or certification.
 - **Accessibility:** automated axe-core scans find no WCAG 2.1 A/AA violations on any page. Automated rules catch

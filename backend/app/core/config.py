@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     forecast_max_horizon_weekly: int = Field(default=26, ge=4, le=104)
     forecast_max_history_periods: int = Field(default=730, ge=30, le=3_650)
     forecast_max_folds: int = Field(default=12, ge=3, le=30)
-    forecast_max_candidates: int = Field(default=10, ge=1, le=10)
+    forecast_max_candidates: int = Field(default=11, ge=1, le=11)
     forecast_max_active_runs: int = Field(default=4, ge=1, le=20)
     forecast_time_budget_seconds: float = Field(default=60.0, gt=0, le=900)
     forecast_finalization_days: int = Field(default=7, ge=0, le=90)

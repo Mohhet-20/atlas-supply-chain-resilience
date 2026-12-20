@@ -224,6 +224,52 @@ def _croston(y, h, m, d, f):
     return ModelOutput([rate] * h, {"alpha": a, "variant": "SBA", "size": z, "interval": p}, [])
 
 
+TSB_ALPHAS = (0.1, 0.2, 0.3)
+TSB_BETAS = (0.02, 0.05, 0.1, 0.2)
+
+
+def tsb_path(y: list[float], a: float, b: float) -> tuple[float, float, float, int]:
+    """Teunter-Syntetos-Babai (2011) smoothing. Returns (size z, probability p, one-step SSE, one-step count).
+
+    Starts at the first non-zero period with z = that demand and p = 1 / (its 1-based position), the same start as
+    Croston's interval. Then every period: p <- p + b * (1[y > 0] - p); and only when y > 0: z <- z + a * (y - z).
+    The one-step forecast before each period is p * z. Unlike Croston/SBA, p decays during runs of zeros, so the
+    forecast of an item that has stopped selling falls towards zero instead of staying at its last positive rate.
+    """
+    first = next(i for i, v in enumerate(y) if v > 0)
+    z, p = y[first], 1.0 / (first + 1)
+    sse, cnt = 0.0, 0
+    for v in y[first + 1 :]:
+        e = v - p * z
+        sse += e * e
+        cnt += 1
+        if v > 0:
+            p += b * (1.0 - p)
+            z += a * (v - z)
+        else:
+            p -= b * p
+    return z, p, sse, cnt
+
+
+def _tsb(y, h, m, d, f):
+    if not any(v > 0 for v in y):
+        return ModelOutput([0.0] * h, {"note": "no non-zero demand in the history"}, ["All history is zero."])
+    # Squared error, not absolute: for a series that is mostly zero the absolute error is minimised by forecasting
+    # zero, which would favour the fastest decay. The mean is what the forecast is used for (expected demand per period).
+    best = None
+    for a in TSB_ALPHAS:
+        for b in TSB_BETAS:
+            z, p, sse, cnt = tsb_path(y, a, b)
+            if best is None or sse < best[0]:
+                best = (sse, a, b, z, p, cnt)
+    _, a, b, z, p, cnt = best  # type: ignore[misc]
+    return ModelOutput(
+        _finite([p * z] * h, "tsb"),
+        {"alpha": a, "beta": b, "size": z, "probability": p, "selection": "one-step in-sample squared error",
+         "one_step_errors": cnt},
+    )  # fmt: skip
+
+
 def _ridge(y, h, m, d, f):
     scale = (mean(y) or 0.0) or 1.0
     if scale <= 0:
@@ -316,6 +362,20 @@ REGISTRY: dict[str, ModelSpec] = {
             _min(10),
             intermittent_only=True,
             schema={"alpha_grid": [0.1, 0.2, 0.3]},
+        ),  # fmt: skip
+        ModelSpec(
+            "tsb",
+            "Teunter-Syntetos-Babai (decaying demand probability)",
+            "intermittent",
+            6,
+            _tsb,
+            _min(10),
+            intermittent_only=True,
+            schema={
+                "alpha_grid": list(TSB_ALPHAS),
+                "beta_grid": list(TSB_BETAS),
+                "selection": "one-step squared error",
+            },
         ),  # fmt: skip
         ModelSpec(
             "lag_ridge",

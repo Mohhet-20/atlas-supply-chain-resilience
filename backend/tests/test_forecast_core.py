@@ -173,6 +173,59 @@ def test_croston_sba_hand_calculation():
     assert o.values[0] == o.values[2] and o.values[0] > 0
 
 
+def test_tsb_hand_calculation():
+    from app.forecast.models import tsb_path
+
+    # first demand at position 3 (index 2): z = 6, p = 1/3; then 0, 4, 0 with a = 0.5, b = 0.25
+    z, p, sse, cnt = tsb_path([0.0, 0.0, 6.0, 0.0, 4.0, 0.0], 0.5, 0.25)
+    p1 = 1 / 3 - 0.25 / 3  # after the zero
+    e = [0 - 2.0, 4 - p1 * 6]  # one-step errors before periods 4 and 5
+    p2 = p1 + 0.25 * (1 - p1)
+    z2 = 6 + 0.5 * (4 - 6)
+    e.append(0 - p2 * z2)
+    p3 = p2 * 0.75
+    assert (z, p, cnt) == (pytest.approx(z2), pytest.approx(p3), 3)
+    assert sse == pytest.approx(sum(x * x for x in e))
+
+
+def test_tsb_forecast_decays_after_demand_stops_while_croston_does_not():
+    # an item that sold intermittently for 60 days and then not at all for 40 (obsolescence)
+    rnd = random.Random(11)
+    live = [float(rnd.choice([3, 5, 8])) if rnd.random() < 0.4 else 0.0 for _ in range(60)]
+    y = live + [0.0] * 40
+    d = [D0 + timedelta(days=i) for i in range(len(y))]
+    tsb, sba = run_model("tsb", y, 5, None, d, "daily"), run_model("croston_sba", y, 5, None, d, "daily")
+    before = run_model("tsb", live, 5, None, d[:60], "daily")
+    assert sba.values[0] == pytest.approx(run_model("croston_sba", live, 5, None, d[:60], "daily").values[0])
+    assert tsb.values[0] < 0.25 * before.values[0]  # 40 zero periods decay the probability by (1 - beta)^40
+    from app.forecast.models import tsb_path
+
+    z0, p0, _, _ = tsb_path(live, 0.2, 0.05)
+    z1, p1, _, _ = tsb_path(y, 0.2, 0.05)
+    assert z1 == z0 and p1 == pytest.approx(p0 * 0.95**40)  # size is kept; probability decays geometrically
+    assert tsb.values == [tsb.values[0]] * 5 and tsb.params["selection"].startswith("one-step")
+
+
+def test_tsb_is_close_to_the_true_mean_of_a_stationary_intermittent_process():
+    # One forecast is a smoothed level that depends on the last few periods, so average over independent series:
+    # TSB targets the mean demand per period, p * E[size] = 0.3 * 10 = 3. (Measured: 2.84 +- 0.10 over 40 seeds.)
+    outs = []
+    for seed in range(40):
+        rnd = random.Random(seed)
+        y = [rnd.uniform(5, 15) if rnd.random() < 0.3 else 0.0 for _ in range(300)]
+        outs.append(run_model("tsb", y, 1, None, [D0 + timedelta(days=i) for i in range(300)], "daily").values[0])
+    assert sum(outs) / len(outs) == pytest.approx(3.0, rel=0.1)
+
+
+def test_tsb_handles_all_zero_history_and_is_intermittent_only():
+    d = [D0 + timedelta(days=i) for i in range(20)]
+    o = run_model("tsb", [0.0] * 20, 3, None, d, "daily")
+    assert o.values == [0.0, 0.0, 0.0] and o.warnings
+    spec = REGISTRY["tsb"]
+    assert not eligibility(spec, n=100, season=7, freq="daily", zero_prop=0.0, nonzero=100)[0]
+    assert eligibility(spec, n=100, season=7, freq="daily", zero_prop=0.6, nonzero=40)[0]
+
+
 def test_croston_is_ineligible_for_smooth_demand():
     spec = REGISTRY["croston_sba"]
     ok, why = eligibility(spec, n=100, season=7, freq="daily", zero_prop=0.0, nonzero=100)
