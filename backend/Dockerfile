@@ -1,11 +1,11 @@
 # ATLAS backend image. Not yet built or run: build and smoke-test it before relying on it (docs/deployment.md).
-FROM python:3.10-slim AS build
+FROM python:3.12-slim AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /build
 COPY requirements.txt .
 RUN python -m venv /opt/venv && /opt/venv/bin/pip install -r requirements.txt
 
-FROM python:3.10-slim AS runtime
+FROM python:3.12-slim AS runtime
 ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ATLAS_ENVIRONMENT=production ATLAS_DATA_DIR=/data
 RUN useradd --system --uid 10001 --home-dir /app atlas && mkdir -p /data && chown atlas /data
 COPY --from=build /opt/venv /opt/venv

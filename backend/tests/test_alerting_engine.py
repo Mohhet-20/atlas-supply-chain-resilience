@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import func, select, text
+from sqlalchemy import DateTime, bindparam, func, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -648,7 +648,7 @@ def test_pull_rule_limits_and_failure_isolation(session, monkeypatch):
         session.execute(
             text(
                 "insert into resilience_runs (run_uid,status,result_status,requested_by,product_id,destination_facility_id,strategy,scenario_mode,request,request_hash,algorithm_version,alternatives,comparison,provenance,scenarios,queued_at) values (:u,'FAILED',null,'t',1,1,'PARETO','FIXED','{}',:h,'x','[]','{}','{}','{}',:q)"
-            ),
+            ).bindparams(bindparam("q", type_=DateTime())),
             {"u": f"RR-F{i}", "h": f"h{i}", "q": T0.replace(tzinfo=None) - M},
         )
     monkeypatch.setitem(LIMITS, "matches_per_rule", 3)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import DateTime, bindparam, select, text
 from sqlalchemy.orm import Session
 
 from app.alerting import detectors as D
@@ -140,7 +140,7 @@ def test_run_outcome_separates_technical_failure_from_an_infeasible_plan(client,
     db.execute(
         text(
             "insert into resilience_runs (run_uid,status,result_status,requested_by,product_id,destination_facility_id,strategy,scenario_mode,request,request_hash,algorithm_version,alternatives,comparison,provenance,scenarios,queued_at,error) values ('RR-BAD','FAILED',null,'t',1,1,'PARETO','FIXED','{}','hb','x','[]','{}','{}','{}',:q,'solver crashed')"
-        ),
+        ).bindparams(bindparam("q", type_=DateTime())),
         {"q": NOW - M},
     )
     db.commit()

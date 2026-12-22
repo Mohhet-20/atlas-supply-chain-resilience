@@ -72,7 +72,7 @@ CI (`.github/workflows/ci.yml`) runs on GitHub Actions for every push to `main` 
 
 | Job | What it runs |
 |---|---|
-| backend (Python 3.10, 3.11) | the backend suite, migration drift check, strict config validation, Ruff, Bandit and `pip-audit` |
+| backend (Python 3.11, 3.12) | the backend suite, migration drift check, strict config validation, Ruff, Bandit and `pip-audit` |
 | postgres | PostgreSQL 16: migrations up, drift check, down to base, then the backend suite |
 | frontend | ESLint, typecheck, Vitest, production build and `npm audit` |
 | smoke | the real API under staging rules, exercised by `scripts/smoke_test.py` |

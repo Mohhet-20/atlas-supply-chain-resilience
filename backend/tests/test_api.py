@@ -17,8 +17,11 @@ def test_health_is_independent_of_database(settings, tmp_path):
     from app.db.session import create_db_engine
 
     bare = create_db_engine(f"sqlite:///{(tmp_path / 'nope.db').as_posix()}")
-    with TestClient(create_app(settings, bare)) as c:
-        r = get(c, "/health")
+    try:
+        with TestClient(create_app(settings, bare)) as c:
+            r = get(c, "/health")
+    finally:
+        bare.dispose()
     assert r.status_code == 200 and r.json() == {"status": "ok", "app": "ATLAS"}
 
 
@@ -32,8 +35,11 @@ def test_readiness_reports_unmigrated_without_leaking_details(settings, tmp_path
     from app.db.session import create_db_engine
 
     bare = create_db_engine(f"sqlite:///{(tmp_path / 'bare.db').as_posix()}")
-    with TestClient(create_app(settings, bare)) as c:
-        r = get(c, "/readiness")
+    try:
+        with TestClient(create_app(settings, bare)) as c:
+            r = get(c, "/readiness")
+    finally:
+        bare.dispose()
     assert r.status_code == 503
     assert r.json()["checks"]["schema"] == "not_migrated"
     assert str(tmp_path) not in r.text and "sqlite" not in r.text.lower()

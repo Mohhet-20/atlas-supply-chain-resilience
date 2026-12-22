@@ -13,11 +13,11 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     strategy:
-      matrix: { python-version: ["3.10", "3.11"] }
+      matrix: { python-version: ["3.11", "3.12"] }
     defaults: { run: { working-directory: backend } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: { python-version: "${{ matrix.python-version }}", cache: pip, cache-dependency-path: "backend/requirements*.txt" }
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
@@ -52,8 +52,8 @@ jobs:
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     defaults: { run: { working-directory: backend } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: { python-version: "3.11", cache: pip, cache-dependency-path: "backend/requirements*.txt" }
       - run: pip install -r requirements-dev.txt
       - name: Migrations up, drift check, down to base
@@ -69,8 +69,8 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: frontend } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
       - run: npm run lint
@@ -83,9 +83,9 @@ jobs:
     needs: [backend]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.10", cache: pip, cache-dependency-path: "backend/requirements*.txt" }
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: "backend/requirements*.txt" }
       - run: pip install -r backend/requirements.txt
       - name: Start API, create a throwaway admin, smoke test
         working-directory: backend
@@ -111,10 +111,10 @@ jobs:
     needs: [backend, frontend]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.10", cache: pip, cache-dependency-path: "backend/requirements*.txt" }
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: "backend/requirements*.txt" }
+      - uses: actions/setup-node@v5
         with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: python -m venv backend/.venv && backend/.venv/bin/pip install -r backend/requirements-dev.txt
       - working-directory: frontend
@@ -128,7 +128,7 @@ jobs:
     needs: [backend, frontend]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: docker build -t atlas-backend:ci backend
       - run: docker build -t atlas-web:ci frontend
       - name: Compose file validates

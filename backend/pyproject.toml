@@ -2,7 +2,7 @@
 name = "atlas-backend"
 version = "0.1.0"
 description = "ATLAS - Global Supply Chain Resilience Intelligence Platform (backend)"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import DateTime, bindparam, select, text
 from sqlalchemy.orm import Session
 
 from app.main import create_app
@@ -158,11 +158,15 @@ def test_run_windows_comparison_and_unsuccessful_runs(secured, session):
     run(session, "RR-OLD1", [alt("A", 10.0, 1.0)])
     run(session, "RR-INF", [alt("A", 10.0, 1.0)], status="infeasible")
     session.execute(
-        text("update resilience_runs set queued_at=:t where run_uid='RR-OLD1'"),
+        text("update resilience_runs set queued_at=:t where run_uid='RR-OLD1'").bindparams(
+            bindparam("t", type_=DateTime())
+        ),
         {"t": (now - timedelta(days=40)).replace(tzinfo=None)},
     )
     session.execute(
-        text("update resilience_runs set queued_at=:t where run_uid='RR-NEW2'"),
+        text("update resilience_runs set queued_at=:t where run_uid='RR-NEW2'").bindparams(
+            bindparam("t", type_=DateTime())
+        ),
         {"t": (now - timedelta(days=5)).replace(tzinfo=None)},
     )
     session.commit()

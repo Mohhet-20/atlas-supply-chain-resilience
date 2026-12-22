@@ -64,14 +64,14 @@ A modular monolith: one API process, an optional worker, one database. Details a
 [docs/architecture.md](docs/architecture.md).
 
 **Stack:**
-- **Backend:** Python 3.10/3.11, FastAPI, SQLAlchemy 2, Alembic, Pydantic 2. The models and solvers are plain Python
+- **Backend:** Python 3.11/3.12, FastAPI, SQLAlchemy 2, Alembic, Pydantic 2. The models and solvers are plain Python
   (no numpy or scikit-learn).
 - **Frontend:** React 19, TypeScript, React Router 7, Vite, Tailwind CSS 4.
 - **Tests:** pytest, Vitest and Testing Library, Playwright with axe-core.
 
 ## Getting started
 
-You need Python 3.10 or 3.11 and Node 22 or newer.
+You need Python 3.11 or 3.12 and Node 22 or newer.
 
 ```bash
 # backend

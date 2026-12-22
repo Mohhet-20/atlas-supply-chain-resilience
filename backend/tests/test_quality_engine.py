@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import DateTime, bindparam, select, text
 from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError
@@ -133,7 +133,10 @@ def test_stale_lock_is_released_with_explicit_failure(client):
         run.heartbeat_at = None
         rid = run.id
         a.execute(
-            text("UPDATE quality_eval_runs SET queued_at = :t WHERE id = :i"),
+            # Typed parameter: SQLAlchemy formats the datetime itself (sqlite3's default adapter is deprecated).
+            text("UPDATE quality_eval_runs SET queued_at = :t WHERE id = :i").bindparams(
+                bindparam("t", type_=DateTime())
+            ),
             {"t": datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2), "i": rid},
         )
     with f() as b, b.begin():
